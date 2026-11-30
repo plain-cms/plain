@@ -291,7 +291,7 @@ export default {
 Rules:
 - `site` is `{config, data, collections, renderPage}` — `collections` is filled after `init`.
 - A plugin that throws fails the whole build, with the plugin's name in the error.
-- Client assets publish to `/plugins/<name>/…` and are injected into every page in config order (`css` before `</head>`, `js` as a module before `</body>`). Client code reads its options from the injected JSON: `JSON.parse(document.getElementById('plugin-options').textContent)["my-plugin"]`. The site's named backend endpoints ride along under the reserved `$services` key — resolve a service as `(opts.$services || {})[opts["my-plugin"]?.service || "backend"]`; never hardcode a backend URL in a plugin.
+- Client assets publish to `/plugins/<name>/…` and are injected into every page in config order (`css` before `</head>`, `js` as a module before the page's last `</body>` — so a `</body>` written inside a template's inline script is left alone). Client code reads its options from the injected JSON: `JSON.parse(document.getElementById('plugin-options').textContent)["my-plugin"]`. The site's named backend endpoints ride along under the reserved `$services` key — resolve a service as `(opts.$services || {})[opts["my-plugin"]?.service || "backend"]`; never hardcode a backend URL in a plugin.
 - Client JS must be progressive enhancement — the page must work without it (C5).
 - The build also emits `search-index.json` (`[{url, title, description, tags, text}]`) — plugins may consume it.
 - Study `plugins/search/` (afterBuild + client), `plugins/contact-form/` (renderPage + options), and `plugins/api-form/` (config-declared forms POSTing to a named service, `services` + progressive enhancement) as reference implementations.

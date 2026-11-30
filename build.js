@@ -132,7 +132,9 @@ export async function build({ root = process.cwd(), outDir, quiet = false } = {}
   // /<repo>/. Prefixes root-relative href/src (not protocol-relative "//").
   const basePath = (site.basePath || '').replace(/\/$/, '');
   const inject = (html) => {
-    html = html.replace('</head>', `${assets.head}</head>`).replace('</body>', `${assets.body}</body>`);
+    const end = html.lastIndexOf('</body>'); // the last one closes the page; an earlier "</body>" is text inside an inline script
+    if (end >= 0) html = html.slice(0, end) + assets.body + html.slice(end);
+    html = html.replace('</head>', `${assets.head}</head>`);
     return basePath ? html.replace(/\b(href|src)="\/(?!\/)/g, `$1="${basePath}/`) : html;
   };
   const data = loadData(root);

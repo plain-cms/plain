@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPlugins, runHook, runRenderHook, clientAssets } from '../lib/plugins.js';
+import { build } from '../build.js';
 
 const fixtureRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'site');
 
@@ -51,4 +53,28 @@ test('clientAssets exposes named services under the reserved $services key', asy
   assert.match(head, /"\$services":\{"backend":"https:\/\/api\.x\.test"\}/);
   assert.doesNotMatch(clientAssets(plugins).head, /\$services/);     // no services → no key
   assert.doesNotMatch(clientAssets(plugins, {}).head, /\$services/); // empty map too
+});
+
+// A template may carry an inline script that writes a document of its own (a
+// print view, an iframe's srcdoc) and so holds the text "</body>" long before
+// the page ends. The plugin scripts used to go in front of the FIRST "</body>",
+// which put them inside that script: a syntax error there, and no plugin
+// script on the page.
+test('plugin body assets go before the last </body>, not one inside an inline script', async () => {
+  const root = path.join(fixtureRoot, '..', '..', '.tmp-body-inject');
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.cpSync(fixtureRoot, root, { recursive: true });
+  const base = path.join(root, 'themes', 'plain', 'templates', 'base.html');
+  const inline = `<script>const printView = '<html><body><h1>Print</h1></body></html>';</script>`;
+  fs.writeFileSync(base, fs.readFileSync(base, 'utf8').replace('<main>', `${inline}\n<main>`));
+
+  const dist = path.join(root, 'dist');
+  await build({ root, outDir: dist, quiet: true });
+  const home = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
+
+  assert.ok(home.includes(inline), 'the inline script is exactly as the template wrote it');
+  assert.equal(home.match(/<script type="module" src="\/plugins\/stamp\/client\.js[^"]*"><\/script>/g).length, 1, 'injected once');
+  assert.match(home, /<script type="module" src="\/plugins\/stamp\/client\.js[^"]*"><\/script>\n<\/body>\n<\/html>\s*$/, 'and it sits before the closing </body> of the page');
+
+  fs.rmSync(root, { recursive: true, force: true });
 });
