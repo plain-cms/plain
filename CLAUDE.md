@@ -179,7 +179,7 @@ Commit messages it writes: `post: publish "Title"`, `page: edit "About"`,
 
 ## The static API (`dist/api/`)
 
-- `api/site.json` — `{site, collections, plugins, services, navigation}` (the machine-readable content model)
+- `api/site.json` — `{site, collections, plugins, services, adminScreens, pluginOptions, navigation}` (the machine-readable content model; `adminScreens` and `pluginOptions` are what plugins contribute to the admin — see Plugins → Admin screens)
 - `api/<collection>/index.json` — `{items: [...]}`, sorted like the site
 - `api/<collection>/<slug>.json` — one item: frontmatter fields + `url`, `slug`, `file`, `body` (Markdown), `content` (HTML). Exception: an item named `index.md` has no per-item file (it would collide with the listing above, which carries every item in full).
 
