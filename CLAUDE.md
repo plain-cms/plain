@@ -325,9 +325,10 @@ The screen id becomes the route (`#/ops`) and the sidebar link. The context is:
   GitHub sign-in (falling back to a pasted backend token), and handles loading,
   401 re-prompting, errors and a Refresh button. **A plugin never receives the
   GitHub token itself** — `dataScreen` uses it on the plugin's behalf.
-  A 401, or a 403 that explains nothing, shows the backend-token form with your
-  `hint`. A 403 whose body says why (the rule under `apiFetch`) shows those
-  words instead, with Refresh and Change token beside them. So a backend should
+  A 401, or a 403 that explains nothing (no body, or just the word
+  "Forbidden"), shows the backend-token form with your `hint`. A 403 whose body
+  says why (the rule under `apiFetch`) shows those words instead, with Refresh
+  and Change token beside them. So a backend should
   answer 401 to a credential it does not accept, and 403 with
   `{ "error": "Only the site owner can see this." }` to a person it recognises
   but will not serve. Any other failure shows "Couldn’t reach your backend".
@@ -338,9 +339,11 @@ The screen id becomes the route (`#/ops`) and the sidebar link. The context is:
   keeps its boundary — set it yourself for JSON. `init.service` names another
   service (default `'backend'`). **On a 401 or 403 it throws** instead of
   returning: `error.status` is the HTTP status, and `error.message` is the
-  backend's own explanation when the body has one — `error`, `detail` or
-  `title` of a JSON body, a bare JSON string, or a plain-text body of at most
-  200 characters — and a general sentence otherwise. (When the cause is an
+  backend's own explanation when the body has one — the first of `error`,
+  `detail`, `message`, `title` in a JSON body that is a non-empty string, a
+  bare JSON string, or a plain-text body of at most 200 characters — and a
+  general sentence otherwise. The word "Forbidden" or "Unauthorized" by itself
+  (any case) is not an explanation: it is skipped. (When the cause is an
   expired GitHub sign-in, the admin goes back to its sign-in screen and the
   message says so.) Every other status, 404 and 500 included, comes back as the
   `Response` for the screen to handle: check `response.ok`.

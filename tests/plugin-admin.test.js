@@ -240,7 +240,9 @@ test('apiFetch throws the backend’s own message on a 401 or 403, with the stat
   const cases = [
     [403, '{"error":"Only the site owner can send a campaign."}', 'Only the site owner can send a campaign.'],
     [403, '{"type":"about:blank","title":"Forbidden","detail":"This sign-in has no admin role."}', 'This sign-in has no admin role.'],
-    [401, '{"title":"Unauthorized"}', 'Unauthorized'],
+    [403, '{"errors":["no"],"message":"Only the owner can do that."}', 'Only the owner can do that.'],
+    [403, '{"error":"Forbidden","message":"Your role is read-only."}', 'Your role is read-only.'],
+    [401, '{"error":{"code":7},"detail":"This token was revoked."}', 'This token was revoked.'],
     [403, '"Not yours."', 'Not yours.'],
     [403, 'Admins only.\n', 'Admins only.'],
   ];
@@ -255,11 +257,28 @@ test('apiFetch throws the backend’s own message on a 401 or 403, with the stat
 test('apiFetch keeps its own sentence when the body says nothing usable', async () => {
   const { apiFetch } = await loadBackendData({ 'plain.token': 'ghu_live', 'plain.repo': 'o/r' });
   signedOut();
-  for (const body of ['', '{}', '{"error":{"code":7}}', '<html><body>403 Forbidden</body></html>', 'x'.repeat(201)]) {
+  for (const body of ['', '{}', '{"error":{"code":7}}', '<html><body>403 Forbidden</body></html>', 'x'.repeat(201), 'null', '[1]', '""', '{"error":"  "}']) {
     globalThis.fetch = answering(403, body);
     const error = await refused(apiFetch);
     assert.match(error.message, /refused that request/, `body: ${body.slice(0, 20)}`);
     assert.equal(error.status, 403);
+  }
+});
+
+// "Forbidden" and "Unauthorized" are what a framework sends when the backend's
+// author wrote nothing (Express res.sendStatus(403), an ASP.NET problem document
+// with only a title). They repeat the status; they are not an explanation, and
+// one word must not replace the sentence that tells the operator what to do.
+test('a body that only repeats the status phrase is not the backend’s own words', async () => {
+  const { apiFetch } = await loadBackendData({ 'plain.token': 'ghu_live', 'plain.repo': 'o/r' });
+  signedOut();
+  const cases = [[403, 'Forbidden'], [403, 'forbidden\n'], [403, '"Forbidden"'], [403, '{"type":"about:blank","title":"Forbidden","status":403}'],
+    [401, 'Unauthorized'], [401, '{"title":"Unauthorized"}'], [401, '{"error":"UNAUTHORIZED","message":"Unauthorized"}']];
+  for (const [status, body] of cases) {
+    globalThis.fetch = answering(status, body);
+    const error = await refused(apiFetch);
+    assert.match(error.message, /refused that request/, `body: ${body}`);
+    assert.equal(error.status, status);
   }
 });
 
@@ -287,13 +306,14 @@ test('dataScreen shows a 403 that says why, instead of asking for a token', asyn
 });
 
 test('dataScreen still asks for a token on a bare 403, and on a 401 whatever it says', async () => {
-  for (const [status, body] of [[403, ''], [403, '{}'], [401, '{"error":"Unauthorized"}']]) {
+  for (const [status, body] of [[403, ''], [403, '{}'], [403, 'Forbidden'], [403, '{"title":"Forbidden","status":403}'], [401, '{"error":"Unauthorized"}'], [401, '{"error":"This token was revoked."}']]) {
     const { dataScreen } = await loadBackendData({ 'plain.token': 'ghu_live', 'plain.repo': 'o/r' });
     signedOut();
     globalThis.fetch = answering(status, body);
-    const screen = dataScreen({ services: { backend: 'https://b.test' } }, { title: 'Feedback', path: '/x', render: () => null });
+    const screen = dataScreen({ services: { backend: 'https://b.test' } }, { title: 'Feedback', path: '/x', hint: 'Paste the token from your backend’s settings.', render: () => null });
     await tick(); await tick();
     assert.ok(tags(screen).includes('form'), `${status} ${body}: the token form, as before`);
+    assert.match(text(screen), /Paste the token from your backend’s settings\./, 'with the screen’s hint');
   }
 });
 

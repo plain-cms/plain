@@ -34,12 +34,12 @@ async function signInExpired() {
   try { await repoInfo(); return false; } catch (error) { return error.status === 401; }
 }
 
-// What the backend itself said about a refusal: `error`, `detail` or `title` of a JSON body (or a bare JSON string), else a short plain-text body; '' if nothing usable.
+// What the backend itself said about a refusal: the first of `error`, `detail`, `message`, `title` of a JSON body (or a bare JSON string, or a short plain-text body) that says something — "Forbidden" or "Unauthorized" alone is only the status again; '' if nothing does.
 async function said(response) {
   const text = (await response.text().catch(() => '')).trim();
-  let json; try { json = JSON.parse(text); } catch { return text.length <= 200 && !text.startsWith('<') ? text : ''; }
-  const message = typeof json === 'string' ? json : json?.error || json?.detail || json?.title;
-  return typeof message === 'string' ? message : '';
+  let body = text.length <= 200 && !text.startsWith('<') ? text : ''; // plain text, unless it parses as JSON
+  try { body = JSON.parse(text); } catch { /* not JSON */ }
+  return [body, body?.error, body?.detail, body?.message, body?.title].map((s) => (typeof s === 'string' ? s.trim() : '')).find((s) => s && !/^(forbidden|unauthorized)\.?$/i.test(s)) || '';
 }
 
 /**
