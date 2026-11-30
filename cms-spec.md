@@ -419,6 +419,17 @@ GitHub sign-in it has always had, and whether the site's key holds a token.
 | yes | no | Everything, as on a site without the key; the sidebar also offers the site's sign-in link. |
 | yes | yes | Everything, and the backend is called with the site session. |
 
+When the GitHub sign-in ends while a site session is still there (GitHub
+answers `401`: an App's user token lasts about eight hours), the admin returns
+to the sign-in screen as it does on any site, and keeps the address. It does not
+drop to the second row by itself: the screen says so with GitHub's form, and
+**Continue with your site account** is the way on to the plugin screens. On a
+plugin screen, which needs no GitHub, the screen opens again for the site
+account and the sidebar's line offers the GitHub sign-in.
+
+The demo (§8.6) never reads the site session: what a "Try the editor" visitor
+does must not act as a real account.
+
 **Which credential goes to the backend.** `dataScreen` and `apiFetch` (§9) send
 one `Authorization: Bearer` header: a pasted backend token if there is one, else
 the site session, else the GitHub token. A plugin is handed none of the three.
@@ -429,6 +440,22 @@ returns to the sign-in screen and shows the backend's own message (§9) there;
 with one, the screen opens again on the GitHub sign-in and the sidebar shows
 what the backend said, beside the link to sign in again. A `403` ends nothing: a
 `403` with a reason is shown as that reason, to a site account as to anyone.
+
+A `401` is laid on the token that was sent, not on what the key holds when the
+answer arrives. If the site stored a new token meanwhile, only the old one is
+refused and the new one is tried. If the session went away while a screen was
+open (signed out in another tab) and there is no GitHub sign-in, the request
+goes with no credential, and the `401` to it returns to the sign-in screen.
+
+The backend-token form (§9: a `401`, or a `403` that says nothing, to a
+credential that is not the session) carries the site-account way on above it,
+because on such a site a token is rarely what is missing:
+
+- no session, or one that has ended: what the backend said about it, and the
+  link to `signInUrl`. This is what a person with both sign-ins sees when the
+  session has ended and the backend takes no GitHub token;
+- a session that an old pasted backend token was sent ahead of: **Continue
+  with your site account**, which forgets the pasted token and loads again.
 
 **Signing out.** Sign out ends the GitHub sign-in, which is the only one the
 admin holds. It does not touch the site's key: a session the site made is the

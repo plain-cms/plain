@@ -447,10 +447,11 @@ async function pluginScreen(entry, path) {
 }
 
 let routed = 0; // counts route() calls: what an earlier call was still loading is dropped, so a slow screen never lands on top of the one opened after it
-async function route() {
+async function route(ended) {
   const turn = ++routed, latest = (el) => { if (turn === routed) show(el); };
   if (!auth.signedIn && !sessionToken()) return show(signinScreen());
   const [head, ...rest] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  if (ended === true && !auth.signedIn && routes[head || '']) return show(signinScreen()); // the GitHub sign-in ended on a screen that needs it, a site session is left: sign in again, address kept
   const screen = auth.signedIn ? routes[head || ''] : !head && (() => shell('', operatorHome(siteInfo))); // a site account alone: the plugin screens only
   const plugin = screen ? null : (siteInfo?.adminScreens || []).find((s) => s.id === head);
   if (!screen && !plugin) { location.hash = '#/'; return; }
@@ -481,7 +482,7 @@ async function boot() {
     location.hash = '#/welcome';
   }
   window.addEventListener('hashchange', route);
-  window.addEventListener('plain:signed-out', route); // gh() fires this on a 401 (dead token) → back to sign-in
+  window.addEventListener('plain:signed-out', () => route(true)); // gh() fires this on a 401 (dead token) → back to sign-in
   route();
 }
 

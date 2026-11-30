@@ -8,7 +8,7 @@
 // or removes the key, and a plugin is never handed the token.
 
 import { h } from './ui.js';
-import { auth } from './github.js';
+import { auth, inDemo } from './github.js';
 
 let config = null; // site.backendSession from api/site.json; null on a site without one
 let refused = '';  // a token the backend answered 401 to: not sent again until the site stores another
@@ -19,34 +19,35 @@ export function configureSession(site) { config = site?.backendSession?.storageK
 
 const label = () => config.label || 'Sign in with your site account';
 
-/** The site's session token; '' when none is configured or stored, or the stored one was refused. */
+/** The site's session token; '' when none is configured or stored, the stored one was refused, or this is the demo ("Try the editor" never acts as a real account). */
 export function sessionToken() {
   let token = '';
-  try { token = ((config && localStorage.getItem(config.storageKey)) || '').trim().replace(/^"(.*)"$/, '$1'); } catch { /* private mode */ }
+  try { token = ((config && !inDemo() && localStorage.getItem(config.storageKey)) || '').trim().replace(/^"(.*)"$/, '$1'); } catch { /* private mode */ }
   return token === refused ? '' : token;
 }
 
-/** The backend answered 401 to the session token: stop sending it, and have the admin route again. Returns what to tell the person. */
-export function refuseSession(why) {
-  refused = sessionToken();
+/** The backend answered 401 to `token` — the session that was sent, or '' when none was left to send (it went while a screen was open): stop sending it and have the admin route again (a token the site stored meanwhile is tried, else the sign-in screen). Returns what to tell the person; '' on a site without the key. */
+export function refuseSession(token, why) {
+  if (!config) return '';
+  refused = token || refused;
   notice = why || 'Your site sign-in was not accepted — sign in again.';
   dispatchEvent(new Event('plain:signed-out')); // app.js routes: the sign-in screen, or on with the GitHub sign-in alone
   return notice;
 }
 
-/** Sign-in screen: the site-account way in, above GitHub's. `enter` opens the admin when the session is already there. */
-export function sessionOffer(enter) {
-  if (!config) return null;
+/** The site-account way in: on the sign-in screen above GitHub's, and (no `hint`) above a backend-token form. `enter` goes on when the session is already there. */
+export function sessionOffer(enter, hint = 'For the screens that read from this site’s backend. Editing the site needs the GitHub sign-in below.') {
+  if (!config || inDemo()) return null;
   return h('div', { class: 'demo-offer' },
     sessionToken()
       ? h('button', { class: 'primary', onclick: enter }, 'Continue with your site account')
       : [notice ? h('p', { class: 'status bad' }, notice) : null, h('a', { class: 'button primary', href: config.signInUrl }, label())],
-    h('p', { class: 'muted' }, 'For the screens that read from this site’s backend. Editing the site needs the GitHub sign-in below.'));
+    hint ? h('p', { class: 'muted' }, hint) : null);
 }
 
 /** Sidebar: one line about the sign-in that is missing; null when both are there, or the site has no backendSession. */
 export function sessionNote(githubSignIn) {
-  if (!config || (auth.signedIn && sessionToken())) return null;
+  if (!config || inDemo() || (auth.signedIn && sessionToken())) return null;
   return auth.signedIn
     ? h('p', { class: 'session-note' }, notice, h('a', { href: config.signInUrl }, label()))
     : h('p', { class: 'session-note' }, 'Editing the site needs the GitHub sign-in.',

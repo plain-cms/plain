@@ -74,7 +74,10 @@ Field types: `text`, `textarea`, `date`, `boolean`, `image`, `list`, `select` (n
 - **Which credential goes to the backend** (`dataScreen`, `apiFetch`): a pasted backend token, else the site session, else the GitHub sign-in. A plugin is handed none of them.
 - **Sign-in screen:** the site account comes first, as a link to `signInUrl`; GitHub's sign-in stays below it.
 - **A site session and no GitHub sign-in** opens the admin with the plugin screens only. Dashboard, content, Media, Navigation, Appearance, Plugins, Backend and Settings are absent from the sidebar and not reachable by address (each of them writes through GitHub); `#/` goes to the first plugin screen. One line in the sidebar says that editing the site needs the GitHub sign-in, with a button to it. With both sign-ins everything is there and backend calls use the site session; with GitHub alone the sidebar offers the site's sign-in link.
-- **Refusals:** a `401` to the session ends it — the admin stops sending that token until the site stores another, and leaves the key alone. With no GitHub sign-in it goes back to the sign-in screen showing the backend's own message (the rule under `apiFetch` below); with one, the screen opens again on the GitHub sign-in and the sidebar shows what the backend said beside the link to sign in again. A `403` ends nothing: with a reason it is shown, as for any credential.
+- **Refusals:** a `401` to the session ends it — the admin stops sending that token until the site stores another, and leaves the key alone. With no GitHub sign-in it goes back to the sign-in screen showing the backend's own message (the rule under `apiFetch` below); with one, the screen opens again on the GitHub sign-in and the sidebar shows what the backend said beside the link to sign in again. A `403` ends nothing: with a reason it is shown, as for any credential. The `401` is laid on the token that was *sent*: if the site stored a new one while the request was out, the new one is tried; if the session went away while a screen was open (signed out in another tab), the `401` to the request that carried nothing returns to the sign-in screen.
+- **The backend-token form** (`dataScreen`, when a credential that is not the session gets a `401` or a bare `403`) carries the site-account way on above it: the link to `signInUrl` with what the backend said about an ended session, or — when a session is there but an old pasted token was sent ahead of it — **Continue with your site account**, which forgets the pasted token and loads again.
+- **An expired GitHub sign-in with a site session still there** returns to the sign-in screen, as it does without the key, with the address kept and **Continue with your site account** as the way on to the plugin screens. It does not drop silently to the plugin screens.
+- **The demo** (`"demo": true`) never reads the site session: a "Try the editor" visitor's screens do not act as a real account.
 - **Sign out** ends the GitHub sign-in only. The site's session is the site's to end: `signOutUrl`, when set, is offered as a Sign out link once the GitHub sign-in is gone.
 
 The admin hiding a screen is not access control: the backend must check the role behind the token on every request, answer `401` to a session it no longer accepts and `403` with a reason to a person it knows but will not serve. A site without the key is unchanged: no key of the site's is read, and GitHub is the only way in.
@@ -345,7 +348,8 @@ The screen id becomes the route (`#/ops`) and the sidebar link. The context is:
   GitHub token or the site session itself** — `dataScreen` uses it on the
   plugin's behalf.
   A 401, or a 403 that explains nothing (no body, or just the word
-  "Forbidden"), shows the backend-token form with your `hint`. A 403 whose body
+  "Forbidden"), shows the backend-token form with your `hint` (on a site with
+  `site.backendSession`, with the site's sign-in above it). A 403 whose body
   says why (the rule under `apiFetch`) shows those words instead, with Refresh
   and Change token beside them. So a backend should
   answer 401 to a credential it does not accept, and 403 with

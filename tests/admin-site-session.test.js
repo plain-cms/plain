@@ -44,7 +44,7 @@ function fakeElement(tag) {
   const el = { tag, attrs: {}, children: [], listeners: {}, classList: { add() {}, remove() {} },
     setAttribute(k, v) { el.attrs[k] = String(v); },
     addEventListener(type, fn) { (el.listeners[type] ||= []).push(fn); },
-    append(...c) { el.children.push(...c); }, replaceChildren(...c) { el.children = c; },
+    append(...c) { el.children.push(...c); }, prepend(...c) { el.children.unshift(...c); }, replaceChildren(...c) { el.children = c; },
     remove() {}, focus() {}, showModal() {}, close() { for (const fn of el.listeners.close || []) fn(); },
     querySelector() { return null; } };
   return el;
@@ -59,8 +59,9 @@ const body = fakeElement('body');
 const windowListeners = {};
 const store = {};          // localStorage: empty, so the admin boots on its sign-in screen
 const kept = [];           // every value the admin itself wrote to storage, local or session
+const tab = {};            // sessionStorage: where the demo keeps its flag
 globalThis.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { kept.push(String(v)); store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
-globalThis.sessionStorage = { getItem: () => null, setItem: (_k, v) => { kept.push(String(v)); }, removeItem() {} };
+globalThis.sessionStorage = { getItem: (k) => (k in tab ? tab[k] : null), setItem: (_k, v) => { kept.push(String(v)); }, removeItem() {} };
 globalThis.document = { head: fakeElement('head'), body, createElement: fakeElement, getElementById: () => app };
 globalThis.window = { addEventListener: (type, fn) => { windowListeners[type] = fn; } };
 globalThis.dispatchEvent = (event) => { windowListeners[event.type]?.(); };
@@ -74,13 +75,14 @@ globalThis.location = { search: '', hostname: 'fixture.test',
 const calls = [];
 const ok = () => new Response('{"who":"the desk"}');
 let backend = ok;
+let github = () => new Response('{}', { status: 404 });
 globalThis.fetch = async (url, init = {}) => {
   if (String(url) === '../api/site.json') {
     return new Response(JSON.stringify({ ...published, adminScreens: published.adminScreens.map((s) => ({ ...s, module: pathToFileURL(path.join(dist, s.module.split('?')[0])).href + '?' + s.module.split('?')[1] })) }));
   }
   const sent = (init.headers?.Authorization || '').replace(/^Bearer /, '');
   calls.push(`${url} ← ${sent}`);
-  return String(url).startsWith('https://backend.fixture.test') ? backend(sent) : new Response('{}', { status: 404 });
+  return String(url).startsWith('https://backend.fixture.test') ? backend(sent) : github(sent);
 };
 const refusing = (status, bodyText, only) => (sent) => (only && sent !== only ? ok() : new Response(bodyText, { status }));
 
@@ -292,6 +294,118 @@ test('Sign out ends the GitHub sign-in only: the site’s key stays, and the sit
   await open({ authToken: 'jwt-leaving' }, '#/desk', 'desk-data');
   assert.deepEqual(links(), ['#/', ...PLUGIN_LINKS, 'https://fixture.test']);
   session.signOutUrl = SESSION.signOutUrl;
+});
+
+// --- an ended GitHub sign-in beside a site session ----------------------------------
+
+test('with both sign-ins, an expired GitHub sign-in returns to the sign-in screen and keeps the address', async () => {
+  github = () => new Response('{"message":"Bad credentials"}', { status: 401 });
+  for (const address of ['#/media', '#/edit/posts/hello-world', '#/']) {
+    const screen = await open({ authToken: 'jwt-morning', ...GITHUB }, address, 'signin');
+    assert.ok(screen, `${address}: the sign-in screen, not the first plugin screen`);
+    await settle();
+    assert.ok(signin() && !sidebar(), `${address}: and it stays`);
+    assert.equal(hash, address, 'the address is kept for after the sign-in');
+    assert.ok(all(screen).some((el) => el.tag === 'input' && el.attrs.type === 'password'), 'the GitHub form');
+    assert.ok(all(screen).some((el) => el.tag === 'button' && text(el) === 'Continue with your site account'), 'and the way on with the site account');
+    assert.deepEqual(store, { authToken: 'jwt-morning', 'plain.repo': 'o/r' }, 'the dead GitHub token is gone, the site’s key is not');
+  }
+  // Continuing with the site account opens the plugin screens, as for anyone without the GitHub sign-in.
+  click(all(signin()).find((el) => el.tag === 'button' && text(el) === 'Continue with your site account'));
+  assert.ok(await until(() => byClass(app, 'stamp-screen')));
+  assert.equal(text(all(byClass(sidebar(), 'session-note')).find((el) => el.tag === 'button')), 'Sign in with GitHub');
+  github = () => new Response('{}', { status: 404 });
+
+  // On a plugin screen, which needs no GitHub, the screen opens again for the site account.
+  await open({ authToken: 'jwt-morning', ...GITHUB }, '#/desk', 'desk-data');
+  delete store['plain.token']; windowListeners['plain:signed-out'](); // what gh() does on a 401
+  assert.ok(await until(() => byClass(app, 'desk-data') && byClass(sidebar(), 'session-note')) && !signin());
+  assert.equal(hash, '#/desk');
+});
+
+// --- a 401 is judged by the token that was sent ---------------------------------------
+
+test('a 401 to a session the site has replaced meanwhile refuses the old token only, and the new one is tried', async () => {
+  let release;
+  backend = (sent) => (sent === 'jwt-old' ? new Promise((resolve) => { release = () => resolve(new Response('{"error":"ended"}', { status: 401 })); }) : ok());
+  await open({ authToken: 'jwt-old' }, '#/desk', 'data-view');
+  await until(() => release);
+  store.authToken = 'jwt-new'; // the site's own page, in another tab, signed in again
+  release();
+  assert.ok(await until(() => byClass(app, 'desk-data')), 'the screen opened with the new session');
+  assert.deepEqual(calls, ['https://backend.fixture.test/desk/summary ← jwt-old', 'https://backend.fixture.test/desk/summary ← jwt-new']);
+  assert.ok(!signin());
+  backend = ok;
+});
+
+test('a site session that went away while a screen was open: the next 401 returns to the sign-in screen, not to the token form', async () => {
+  const view = await open({ authToken: 'jwt-leaving' }, '#/desk', 'data-view');
+  await until(() => byClass(app, 'desk-data'));
+  delete store.authToken; // signed out on the site, in another tab
+  backend = refusing(401, '{"error":"Sign in first."}');
+  calls.length = 0;
+  click(all(view).find((el) => el.tag === 'button' && text(el) === 'Refresh'));
+  assert.equal(text(byClass(await until(signin), 'status bad')), 'Sign in first.');
+  assert.deepEqual(calls, ['https://backend.fixture.test/desk/summary ← ']);
+
+  // apiFetch the same.
+  backend = ok;
+  const act = await open({ authToken: 'jwt-leaving' }, '#/desk-act', 'desk-act');
+  delete store.authToken;
+  backend = refusing(401, '{"error":"Sign in first."}');
+  click(act);
+  const error = await globalThis.deskResult;
+  assert.deepEqual([error.message, error.status], ['Sign in first.', 401]);
+  assert.ok(await until(signin));
+  backend = ok;
+});
+
+// --- the token form says how to sign in on the site -----------------------------------
+
+test('a refused pasted token with a site session beside it: the form offers the site account, which is then used', async () => {
+  backend = refusing(401, '', 'old-pasted');
+  const view = await open({ authToken: 'jwt-valid', 'plain.backend.token': 'old-pasted' }, '#/desk', 'data-view');
+  await until(() => byClass(view, 'data-auth'));
+  assert.deepEqual(calls, ['https://backend.fixture.test/desk/summary ← old-pasted']);
+  click(all(view).find((el) => el.tag === 'button' && text(el) === 'Continue with your site account'));
+  assert.ok(await until(() => byClass(app, 'desk-data')));
+  assert.deepEqual(calls.slice(1), ['https://backend.fixture.test/desk/summary ← jwt-valid']);
+  assert.deepEqual(store, { authToken: 'jwt-valid' }, 'the refused pasted token is forgotten; the site’s key is as it was');
+  backend = ok;
+});
+
+test('a backend that takes only the site’s accounts: the token form carries what it said and the link to sign in', async () => {
+  github = () => new Response('{}');
+  backend = refusing(401, '{"error":"Your session has ended."}');
+  // Both sign-ins, the session has ended: the GitHub token is tried, refused too, and GitHub says it is still good.
+  const both = await open({ authToken: 'jwt-ended', ...GITHUB }, '#/desk', 'data-view');
+  await until(() => byClass(both, 'data-auth'));
+  assert.deepEqual(calls.map((call) => call.split(' ← ')[1]), ['jwt-ended', 'gho_live', 'gho_live']);
+  assert.equal(text(byClass(both, 'status bad')), 'Your session has ended.');
+  assert.deepEqual(all(both).filter((el) => el.tag === 'a').map((el) => [text(el), el.attrs.href]), [['Sign in with your Fixture account', SESSION.signInUrl]]);
+  assert.match(text(both), /Paste the desk token\./, 'the token form is still there, below');
+
+  // GitHub alone: the same link, on the screen that needs it.
+  const alone = await open(GITHUB, '#/desk', 'data-view');
+  await until(() => byClass(alone, 'data-auth'));
+  assert.ok(all(alone).some((el) => el.tag === 'a' && el.attrs.href === SESSION.signInUrl));
+
+  // A bare 403 to the session itself is not a missing sign-in: the form alone, as before.
+  backend = refusing(403, '');
+  const member = await open({ authToken: 'jwt-member' }, '#/desk', 'data-view');
+  await until(() => byClass(member, 'data-auth'));
+  assert.ok(!all(member).some((el) => el.tag === 'a' || text(el) === 'Continue with your site account'));
+  backend = ok; github = () => new Response('{}', { status: 404 });
+});
+
+// --- "Try the editor" ---------------------------------------------------------------
+
+test('in the demo the site session is not used: a demo visitor’s screens never act as the real account', async () => {
+  tab['plain.demo'] = '1';
+  await open({ authToken: 'jwt-real' }, '#/desk', 'desk-data');
+  assert.deepEqual(calls, ['https://backend.fixture.test/desk/summary ← demo']);
+  assert.ok(!byClass(sidebar(), 'session-note'), 'and nothing in the demo points at the site’s sign-in');
+  delete tab['plain.demo'];
 });
 
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));

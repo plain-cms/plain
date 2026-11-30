@@ -13,7 +13,7 @@
 
 import { h } from './ui.js';
 import { auth, repoInfo } from './github.js';
-import { sessionToken, refuseSession } from './session.js';
+import { sessionToken, refuseSession, sessionOffer } from './session.js';
 
 const TOKEN_KEY = 'plain.backend.token';   // fallback static token for backends not in GitHub mode
 
@@ -32,11 +32,11 @@ function backendToken() { return pastedToken() || sessionToken() || auth.token; 
 // sign-in screen and, once signed in, to the screen you were on. Without this
 // the screen offered the backend-token form, and the only way out was to sign
 // out by hand. A site session has nobody else to ask: the backend's own 401 ends
-// it (`why` is what it said), a 403 does not. Returns what to tell the person, or ''.
-async function signInExpired(status, why) {
-  if (pastedToken()) return '';
-  if (sessionToken()) return status === 401 ? refuseSession(why) : '';
-  if (!auth.token) return '';
+// it (`why` is what it said), a 403 does not. `token` is the credential that was
+// sent, so a refusal is never laid on one stored since. Returns what to tell the person, or ''.
+async function signInExpired(status, why, token) {
+  if (token && token === pastedToken()) return '';
+  if (!token || token !== auth.token) return status === 401 ? refuseSession(token, why) : ''; // the site session, or nothing at all
   try { await repoInfo(); return ''; } catch (error) { return error.status === 401 ? 'Your GitHub sign-in has expired — sign in again.' : ''; }
 }
 
@@ -76,7 +76,7 @@ export async function apiFetch(siteInfo, path, { service = 'backend', headers, .
   });
   if (response.status === 401 || response.status === 403) {
     const why = await said(response);
-    const message = (await signInExpired(response.status, why)) || why || 'Your backend refused that request — sign in again, or set its admin token on a screen that reads from it.';
+    const message = (await signInExpired(response.status, why, token)) || why || 'Your backend refused that request — sign in again, or set its admin token on a screen that reads from it.';
     throw Object.assign(new Error(message), { status: response.status });
   }
   return response;
@@ -108,7 +108,7 @@ export function dataScreen(siteInfo, { title, path, hint, render, service = 'bac
     h('button', { onclick: load }, 'Refresh'),
     h('button', { class: 'linklike', onclick: () => { forget(); askToken(); } }, 'Change token'));
   const forget = () => { try { localStorage.removeItem(TOKEN_KEY); } catch { /* private mode */ } };
-  function askToken() {
+  function askToken(sent) {
     const input = h('input', { type: 'password', placeholder: 'backend admin token', autocomplete: 'off' });
     body.replaceChildren(h('form', { class: 'data-auth', onsubmit: (event) => {
       event.preventDefault();
@@ -116,6 +116,8 @@ export function dataScreen(siteInfo, { title, path, hint, render, service = 'bac
       try { localStorage.setItem(TOKEN_KEY, value); } catch { /* private mode */ }
       load();
     } }, h('p', { class: 'muted' }, hint), h('label', {}, 'Backend admin token', input), h('button', { class: 'primary' }, 'View')));
+    // On a site with accounts of its own the way on is usually the site's sign-in, not a token: offer it, unless the session itself is what was just refused.
+    const offer = sent && sent === sessionToken() ? null : sessionOffer(() => { forget(); load(); }, ''); if (offer) body.prepend(offer);
   }
   async function load() {
     body.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
@@ -124,9 +126,9 @@ export function dataScreen(siteInfo, { title, path, hint, render, service = 'bac
       const res = await fetch(`${api}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
       if (res.status === 401 || res.status === 403) {
         const why = await said(res);
-        if (await signInExpired(res.status, why)) return;
+        if (await signInExpired(res.status, why, token)) return;
         // A 403 that says why is an answer to someone the backend recognised, not a request for a token: show its words. A bare 403, or any 401, asks for one.
-        return res.status === 403 && why ? body.replaceChildren(bar(), h('p', { class: 'muted' }, why)) : askToken();
+        return res.status === 403 && why ? body.replaceChildren(bar(), h('p', { class: 'muted' }, why)) : askToken(token);
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       body.replaceChildren(bar(), render(await res.json()));
