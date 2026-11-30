@@ -193,10 +193,51 @@ test('askText is the admin’s one-line prompt: the text, or null when cancelled
   assert.equal(await answer, null);
 });
 
-// --- a second plugin: a screen that is slow to load -------------------------------
+test('confirm resolves exactly true or false, never null: false for Cancel and for Escape', async () => {
+  // The screen above only branches on the answer; this reads the value itself.
+  const { confirm } = await import(pathToFileURL(path.join(dist, 'admin', 'js', 'ui.js')).href + stamp);
+  const last = () => dialogs()[dialogs().length - 1];
+  const button = (label) => all(last()).filter((el) => el.tag === 'button').find((el) => text(el) === label);
+
+  const escaped = confirm('Delete this contact?');
+  assert.deepEqual([text(button('Cancel')), button('OK').attrs.class], ['Cancel', 'primary'], 'the defaults: an OK button that is not destructive');
+  last().close(); // Escape closes the dialog without choosing
+  assert.strictEqual(await escaped, false);
+
+  const cancelled = confirm('Delete this contact?');
+  button('Cancel').listeners.click[0]();
+  assert.strictEqual(await cancelled, false);
+
+  const confirmed = confirm('Delete this contact?', { label: 'Delete' });
+  button('Delete').listeners.click[0]();
+  assert.strictEqual(await confirmed, true);
+});
+
+// --- a second plugin: two screens, several files, a slow screen ------------------
 // "ops" is written into the test's copy of the site at the top of this file.
 
 const opsShown = () => byClass(app, 'ops-screen');
+const stylesheets = () => all(head).filter((el) => el.tag === 'link').map((el) => el.attrs.href);
+
+test('two screens of one plugin share one stylesheet link, and each gets the plugin’s options', async () => {
+  const [ops, log] = published.adminScreens.filter((s) => s.plugin === 'ops');
+  assert.deepEqual([ops.id, log.id, ops.css, log.css], ['ops', 'ops-log', `/plugins/ops/admin.css${stamp}`, `/plugins/ops/admin.css${stamp}`]);
+
+  const first = await open('#/ops', 'ops-screen');
+  assert.deepEqual([first.attrs['data-screen'], first.attrs['data-options']], ['ops', '{"pageSize":50}']);
+  const second = await open('#/ops-log/today', 'ops-screen');
+  assert.deepEqual([second.attrs['data-screen'], second.attrs['data-path'], second.attrs['data-options']], ['ops-log', '["today"]', '{"pageSize":50}']);
+  await open('#/ops', 'ops-screen');
+  assert.deepEqual(stylesheets(), [`/plugins/stamp/admin.css${stamp}`, `/plugins/ops/admin.css${stamp}`], 'one link per plugin, not per screen or per open');
+});
+
+test('admin.files publishes into subfolders, and every relative import in a plugin module is stamped', () => {
+  const read = (file) => fs.readFileSync(path.join(dist, 'plugins', 'ops', file), 'utf8');
+  assert.ok(read('admin.js').includes(`import { gate } from './lib/gate.js${stamp}';`), 'a static import');
+  assert.ok(read('admin.js').includes(`import('./lib/gate.js${stamp}')`), 'a dynamic import()');
+  assert.ok(read('lib/gate.js').includes(`from '../names.js${stamp}';`), 'an import that climbs out of a subfolder');
+  // The ops screens above could only open because those stamped imports resolve.
+});
 
 // The admin has always opened a screen by awaiting it and then showing it. With
 // sub-routes a screen per record is the normal case, and such a screen waits
@@ -243,6 +284,24 @@ test('a screen still loading when the address changes again never replaces the n
   slow = await held('#/ops/slow/8');
   slow.reject(new Error('campaign 8 could not be loaded'));
   assert.match(text(await until(() => byClass(app, 'error-screen'))), /campaign 8 could not be loaded/);
+});
+
+// A site built by an engine before 1.26 has neither `pluginOptions` nor a `css`
+// on its screens in api/site.json, and its admin may be newer than its last
+// build. The admin reads both on every open, from the object it also hands the
+// screen as ctx.siteInfo — so take them away there and open the screen again.
+test('an api/site.json from before 1.26 still opens its screens: options {}, no stylesheet', async () => {
+  const siteInfo = globalThis.opsSiteInfo;
+  const { pluginOptions, adminScreens } = siteInfo;
+  delete siteInfo.pluginOptions;
+  siteInfo.adminScreens = adminScreens.map(({ css, ...screen }) => screen);
+  head.children = [];
+
+  assert.equal((await open('#/ops/old', 'ops-screen')).attrs['data-options'], '{}');
+  assert.equal((await open('#/stamp')).attrs['data-note'], undefined, 'no options: the screen falls back to its own defaults');
+  assert.deepEqual(stylesheets(), []);
+
+  Object.assign(siteInfo, { pluginOptions, adminScreens });
 });
 
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));

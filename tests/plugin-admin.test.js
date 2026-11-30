@@ -117,6 +117,29 @@ test('a declared admin stylesheet or extra file that does not exist fails the bu
   assert.throws(() => clientAssets([withFile]), /declares admin file "tabs\.js" but the file doesn't exist/);
 });
 
+test('admin.files may be one string, and a file may sit in a subfolder', () => {
+  const dir = pluginDir({ 'admin.js': 'export default {}' });
+  fs.mkdirSync(path.join(dir, 'lib'));
+  fs.writeFileSync(path.join(dir, 'lib', 'table.js'), 'export const table = []');
+  const plugin = { name: 'ops', dir, options: {}, manifest: { admin: { js: 'admin.js', files: 'lib/table.js' } } };
+  assert.deepEqual(clientAssets([plugin]).copies.map((c) => [path.relative(dir, c.from), c.to]), [['admin.js', 'plugins/ops/admin.js'], [path.join('lib', 'table.js'), 'plugins/ops/lib/table.js']]);
+});
+
+// A stylesheet is linked through a screen entry, and options are published for
+// a plugin that has screens. An admin block that never yields a screen — no
+// "js", or no "screens" — still publishes what it declares, and nothing more.
+test('an admin stylesheet without a screen is published, but listed nowhere and its options stay unpublished', () => {
+  const dir = pluginDir({ 'admin.js': 'export default {}', 'admin.css': '.ops{}' });
+  const plugin = (admin) => ({ name: 'ops', dir, options: { pageSize: 50 }, manifest: { admin } });
+  for (const admin of [{ css: 'admin.css' }, { js: 'admin.js', css: 'admin.css' }, { css: 'admin.css', screens: [{ id: 'ops', label: 'Operations' }] }]) {
+    const { copies, head, body } = clientAssets([plugin(admin)]);
+    assert.ok(copies.some((c) => c.to === 'plugins/ops/admin.css'), 'published');
+    assert.equal(head + body, '', 'injected nowhere');
+    assert.deepEqual(adminScreens([plugin(admin)]), [], 'no screen, so no entry to carry the css');
+    assert.deepEqual(adminOptions([plugin(admin)]), {});
+  }
+});
+
 // "Subfolders are allowed" invites `"files": ["lib"]`. A folder passed the old
 // existence check and the build then died copying it, with Node's own error
 // (ENOTSUP or EISDIR on copyfile) instead of one that names the plugin and the fix.

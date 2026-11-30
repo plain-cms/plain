@@ -78,3 +78,26 @@ test('plugin body assets go before the last </body>, not one inside an inline sc
 
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+// HTML lets a document leave </body> out. Such a page has nowhere to put a
+// plugin's module, so it gets none — and the build neither fails nor guesses.
+// (Uppercase </BODY> is not recognised either; templates write it lowercase.)
+test('a page without a </body> builds, with the plugin stylesheet but no plugin script', async (t) => {
+  const root = path.join(fixtureRoot, '..', '..', '.tmp-body-inject');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.cpSync(fixtureRoot, root, { recursive: true });
+  const base = path.join(root, 'themes', 'plain', 'templates', 'base.html');
+  const template = fs.readFileSync(base, 'utf8');
+  assert.equal(template.split('</body>').length, 2, 'the fixture theme closes its body once');
+  fs.writeFileSync(base, template.replace('</body>', ''));
+
+  const dist = path.join(root, 'dist');
+  await build({ root, outDir: dist, quiet: true });
+  const home = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
+
+  assert.doesNotMatch(home, /<\/body>/);
+  assert.doesNotMatch(home, /plugins\/stamp\/client\.js/, 'no module: there is no </body> to put it before');
+  assert.match(home, /<link rel="stylesheet" href="\/plugins\/stamp\/client\.css[^"]*">/, 'the stylesheet still goes before </head>');
+  assert.match(home, /<\/html>\s*$/);
+});
