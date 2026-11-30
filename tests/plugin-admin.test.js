@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { adminScreens, clientAssets } from '../lib/plugins.js';
+import { adminScreens, adminOptions, clientAssets } from '../lib/plugins.js';
 
 // A plugin folder on disk, since clientAssets checks that declared files exist.
 function pluginDir(files) {
@@ -54,6 +54,17 @@ test('a screen missing id or label fails the build, naming the plugin', () => {
   const bad = { name: 'ops', dir: '/nowhere', options: {},
     manifest: { admin: { js: 'admin.js', screens: [{ label: 'No id' }] } } };
   assert.throws(() => adminScreens([bad]), /plugins\/ops\/plugin\.json/);
+});
+
+// A screen is handed its plugin's resolved options (ctx.options). The admin
+// reads them from api/site.json, which is public — so only the plugins that
+// have a screen are listed there, and a build-only plugin's options stay out.
+test('the options of plugins with admin screens are published for the admin, and no others', () => {
+  const ops = { ...withAdmin('/nowhere'), options: { service: 'ops', pageSize: 50 } };
+  const buildOnly = { name: 'deploy', dir: '/nowhere', manifest: {}, options: { target: 'x' } };
+  const noScreens = { name: 'half', dir: '/nowhere', manifest: { admin: { js: 'admin.js' } }, options: { a: 1 } };
+  assert.deepEqual(adminOptions([buildOnly, ops, noScreens]), { ops: { service: 'ops', pageSize: 50 } });
+  assert.deepEqual(adminOptions([buildOnly]), {});
 });
 
 test('the admin module is published but never injected into the site', () => {

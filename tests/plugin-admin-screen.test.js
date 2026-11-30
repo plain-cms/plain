@@ -1,0 +1,77 @@
+// tests/plugin-admin-screen.test.js — a plugin's screen, opened by the real admin.
+//
+// tests/plugin-admin.test.js covers the two halves separately: what the build
+// publishes, and backend-data.js on its own. This one joins them. It builds the
+// fixture site (whose "stamp" plugin contributes a screen) with this engine's
+// admin beside it, then boots the built admin (dist/admin/js/app.js — it
+// imports ../lib/, which exists only after the build) against just enough of a
+// browser, and looks at what the screen was handed.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from '../build.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, '.tmp-admin-screen');
+const dist = path.join(root, 'dist');
+fs.rmSync(root, { recursive: true, force: true });
+fs.cpSync(path.join(here, 'fixtures', 'site'), root, { recursive: true });
+for (const dir of ['admin', 'lib']) fs.cpSync(path.join(here, '..', dir), path.join(root, dir), { recursive: true });
+await build({ root, outDir: dist, quiet: true });
+const published = JSON.parse(fs.readFileSync(path.join(dist, 'api', 'site.json'), 'utf8'));
+
+/** Just enough of an element for h(), show() and the dialogs, with its tree inspectable. */
+function fakeElement(tag) {
+  const el = { tag, attrs: {}, children: [], listeners: {}, classList: { add() {}, remove() {} },
+    setAttribute(k, v) { el.attrs[k] = String(v); },
+    addEventListener(type, fn) { (el.listeners[type] ||= []).push(fn); },
+    append(...c) { el.children.push(...c); }, replaceChildren(...c) { el.children = c; },
+    remove() {}, showModal() {}, close() { for (const fn of el.listeners.close || []) fn(); },
+    querySelector(selector) { return all(el).find((c) => selector === `link[href="${c.attrs.href}"]`) || null; } };
+  return el;
+}
+const all = (el) => (typeof el === 'object' && el ? [el, ...el.children.flatMap(all)] : []);
+const byClass = (el, name) => all(el).find((c) => c.attrs.class === name);
+
+const app = fakeElement('div');
+const head = fakeElement('head');
+const body = fakeElement('body');
+const windowListeners = {};
+const store = { 'plain.token': 'gho_live', 'plain.repo': 'o/r' };
+globalThis.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+globalThis.sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+globalThis.document = { head, body, createElement: fakeElement, getElementById: () => app };
+globalThis.window = { addEventListener: (type, fn) => { windowListeners[type] = fn; } };
+globalThis.location = { hash: '#/stamp', search: '', hostname: 'fixture.test' };
+// The admin reads ../api/site.json and imports each screen's module by the URL
+// in it. That URL is site-absolute, which a browser resolves against the site
+// and Node against the disk root — so point it at the same published file.
+globalThis.fetch = async (url) => (String(url) === '../api/site.json'
+  ? new Response(JSON.stringify({ ...published, adminScreens: published.adminScreens.map((s) => ({ ...s, module: pathToFileURL(path.join(dist, s.module.split('?')[0])).href + '?' + s.module.split('?')[1] })) }))
+  : new Response('', { status: 404 }));
+
+/** Go to a hash the way a browser does, and wait for the screen to be shown. */
+async function open(hash) {
+  if (hash) { globalThis.location.hash = hash; windowListeners.hashchange(); }
+  for (let i = 0; i < 200 && !byClass(app, 'stamp-screen'); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  return byClass(app, 'stamp-screen');
+}
+
+// index.html loads js/app.js with the build's ?v= stamp, and the admin's other
+// modules import it by that same URL — any other spelling would boot it twice.
+const stamp = fs.readFileSync(path.join(dist, 'admin', 'index.html'), 'utf8').match(/js\/app\.js(\?v=[0-9a-f]{8})/)[1];
+await import(pathToFileURL(path.join(dist, 'admin', 'js', 'app.js')).href + stamp);
+
+test('a screen receives its plugin’s resolved options: manifest defaults under pluginOptions.<name>', async () => {
+  // The fixture's manifest says note: "default-note", its site.config.json says "from-config".
+  assert.deepEqual(published.pluginOptions, { stamp: { note: 'from-config', unchanged: 'keep' } });
+  const screen = await open();
+  assert.ok(screen, 'the stamp screen is shown');
+  assert.equal(screen.attrs['data-note'], 'from-config');
+  assert.ok(all(app).some((el) => el.tag === 'a' && el.attrs.href === '#/stamp' && el.attrs.class === 'current'), 'its sidebar link is current');
+});
+
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));

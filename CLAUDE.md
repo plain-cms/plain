@@ -330,7 +330,12 @@ The screen id becomes the route (`#/ops`) and the sidebar link. The context is:
   readable error on 401/403; the plugin still never sees the token.
   `Content-Type` is left alone so a `FormData` body keeps its boundary.
 - `siteInfo` — the parsed `api/site.json`.
-- `options` — the plugin's resolved options.
+- `options` — the plugin's resolved options: the manifest's `options` overridden
+  by `pluginOptions.<name>` in `site.config.json`, the same object the build
+  hooks receive. The admin reads them from `api/site.json` (`pluginOptions`,
+  listing only the plugins that declare a screen), so **they are public**, like
+  a client plugin's options: a service name, a label, a page size — never a
+  secret. A secret belongs in the backend the screen talks to.
 
 A screen may also return a plain element built with `h` if it needs no backend.
 
