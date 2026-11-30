@@ -221,3 +221,88 @@ test('a refused pasted backend token never touches the GitHub sign-in', async ()
   assert.deepEqual(events, []);
   assert.equal(store['plain.token'], 'ghu_live');
 });
+
+// --- what the backend said ----------------------------------------------------
+// A refusal used to be flattened into one sentence, and a 401 and a 403 looked
+// the same. A backend that knows who you are and still says no (403: "only the
+// site owner can do this") had no way to say so through a plugin screen, and
+// dataScreen answered it with a form asking for a token that would not help.
+
+/** A fetch that answers the backend with a given status and body, and GitHub with `github`. */
+const answering = (status, body, github = 200) => async (url) => (String(url).startsWith('https://api.github.com')
+  ? new Response('{}', { status: github }) : new Response(body, { status }));
+const refused = async (apiFetch) => apiFetch({ services: { backend: 'https://b.test' } }, '/x').then(() => null, (error) => error);
+const text = (el) => (typeof el === 'string' ? el : el.children.map(text).join(' '));
+
+test('apiFetch throws the backend’s own message on a 401 or 403, with the status on the error', async () => {
+  const { apiFetch } = await loadBackendData({ 'plain.token': 'ghu_live', 'plain.repo': 'o/r' });
+  signedOut();
+  const cases = [
+    [403, '{"error":"Only the site owner can send a campaign."}', 'Only the site owner can send a campaign.'],
+    [403, '{"type":"about:blank","title":"Forbidden","detail":"This sign-in has no admin role."}', 'This sign-in has no admin role.'],
+    [401, '{"title":"Unauthorized"}', 'Unauthorized'],
+    [403, '"Not yours."', 'Not yours.'],
+    [403, 'Admins only.\n', 'Admins only.'],
+  ];
+  for (const [status, body, message] of cases) {
+    globalThis.fetch = answering(status, body);
+    const error = await refused(apiFetch);
+    assert.equal(error.message, message);
+    assert.equal(error.status, status);
+  }
+});
+
+test('apiFetch keeps its own sentence when the body says nothing usable', async () => {
+  const { apiFetch } = await loadBackendData({ 'plain.token': 'ghu_live', 'plain.repo': 'o/r' });
+  signedOut();
+  for (const body of ['', '{}', '{"error":{"code":7}}', '<html><body>403 Forbidden</body></html>', 'x'.repeat(201)]) {
+    globalThis.fetch = answering(403, body);
+    const error = await refused(apiFetch);
+    assert.match(error.message, /refused that request/, `body: ${body.slice(0, 20)}`);
+    assert.equal(error.status, 403);
+  }
+});
+
+test('an expired GitHub sign-in still wins over whatever the backend said', async () => {
+  const { apiFetch } = await loadBackendData({ 'plain.token': 'ghu_old', 'plain.repo': 'o/r' });
+  const events = signedOut();
+  globalThis.fetch = answering(401, '{"error":"Bad credentials"}', 401);
+  const error = await refused(apiFetch);
+  assert.match(error.message, /GitHub sign-in has expired/);
+  assert.equal(error.status, 401);
+  assert.deepEqual(events, ['plain:signed-out']);
+});
+
+test('dataScreen shows a 403 that says why, instead of asking for a token', async () => {
+  const { dataScreen } = await loadBackendData({ 'plain.token': 'ghu_live', 'plain.repo': 'o/r' });
+  const events = signedOut();
+  globalThis.fetch = answering(403, '{"error":"Only the site owner can see outreach."}');
+
+  const screen = dataScreen({ services: { backend: 'https://b.test' } }, { title: 'Outreach', path: '/x', hint: 'Paste a token.', render: () => null });
+  await tick(); await tick();
+  assert.ok(!tags(screen).includes('form'), 'no backend-token form');
+  assert.match(text(screen), /Only the site owner can see outreach\./);
+  assert.match(text(screen), /Refresh.*Change token/, 'the token form is still one click away');
+  assert.deepEqual(events, []);
+});
+
+test('dataScreen still asks for a token on a bare 403, and on a 401 whatever it says', async () => {
+  for (const [status, body] of [[403, ''], [403, '{}'], [401, '{"error":"Unauthorized"}']]) {
+    const { dataScreen } = await loadBackendData({ 'plain.token': 'ghu_live', 'plain.repo': 'o/r' });
+    signedOut();
+    globalThis.fetch = answering(status, body);
+    const screen = dataScreen({ services: { backend: 'https://b.test' } }, { title: 'Feedback', path: '/x', render: () => null });
+    await tick(); await tick();
+    assert.ok(tags(screen).includes('form'), `${status} ${body}: the token form, as before`);
+  }
+});
+
+test('dataScreen goes back to sign-in on a 403 that says why, when the GitHub sign-in expired', async () => {
+  const { dataScreen } = await loadBackendData({ 'plain.token': 'ghu_old', 'plain.repo': 'o/r' });
+  const events = signedOut();
+  globalThis.fetch = answering(403, '{"error":"GitHub did not accept this sign-in."}', 401);
+  const screen = dataScreen({ services: { backend: 'https://b.test' } }, { title: 'Feedback', path: '/x', render: () => null });
+  await tick(); await tick();
+  assert.deepEqual(events, ['plain:signed-out']);
+  assert.doesNotMatch(text(screen), /did not accept/);
+});

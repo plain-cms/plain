@@ -34,6 +34,14 @@ async function signInExpired() {
   try { await repoInfo(); return false; } catch (error) { return error.status === 401; }
 }
 
+// What the backend itself said about a refusal: `error`, `detail` or `title` of a JSON body (or a bare JSON string), else a short plain-text body; '' if nothing usable.
+async function said(response) {
+  const text = (await response.text().catch(() => '')).trim();
+  let json; try { json = JSON.parse(text); } catch { return text.length <= 200 && !text.startsWith('<') ? text : ''; }
+  const message = typeof json === 'string' ? json : json?.error || json?.detail || json?.title;
+  return typeof message === 'string' ? message : '';
+}
+
 /**
  * Call a named service with the operator's credentials attached, and hand back
  * the raw Response.
@@ -50,6 +58,7 @@ async function signInExpired() {
  * @param {string} path       path on the service, e.g. '/api/admin/cv/'
  * @param {object} [init]     fetch init, plus `service` (default 'backend')
  * @returns {Promise<Response>}
+ * @throws {Error} on 401/403: `message` is the backend's own when it sent one, `status` is the HTTP status
  */
 export async function apiFetch(siteInfo, path, { service = 'backend', headers, ...init } = {}) {
   const api = (siteInfo.services || {})[service] || '';
@@ -60,8 +69,8 @@ export async function apiFetch(siteInfo, path, { service = 'backend', headers, .
     headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(headers || {}) },
   });
   if (response.status === 401 || response.status === 403) {
-    if (await signInExpired()) throw new Error('Your GitHub sign-in has expired — sign in again.');
-    throw new Error('Your backend refused that request — sign in again, or set its admin token on a screen that reads from it.');
+    const message = (await signInExpired()) ? 'Your GitHub sign-in has expired — sign in again.' : (await said(response)) || 'Your backend refused that request — sign in again, or set its admin token on a screen that reads from it.';
+    throw Object.assign(new Error(message), { status: response.status });
   }
   return response;
 }
@@ -106,7 +115,12 @@ export function dataScreen(siteInfo, { title, path, hint, render, service = 'bac
     const token = backendToken();
     try {
       const res = await fetch(`${api}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-      if (res.status === 401 || res.status === 403) return (await signInExpired()) ? undefined : askToken();
+      if (res.status === 401 || res.status === 403) {
+        if (await signInExpired()) return;
+        // A 403 that says why is an answer to someone the backend recognised, not a request for a token: show its words. A bare 403, or any 401, asks for one.
+        const why = res.status === 403 && await said(res);
+        return why ? body.replaceChildren(bar(), h('p', { class: 'muted' }, why)) : askToken();
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       body.replaceChildren(bar(), render(await res.json()));
     } catch (error) {
