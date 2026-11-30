@@ -330,6 +330,18 @@ The screen id becomes the route (`#/ops`) and the sidebar link. The context is:
   returns the raw `Response`. It attaches the operator's credential and throws a
   readable error on 401/403; the plugin still never sees the token.
   `Content-Type` is left alone so a `FormData` body keeps its boundary.
+- `toast(message, kind)` — a short message at the bottom of the screen that
+  goes away by itself. `kind` is `'info'` (default), `'success'` or `'error'`
+  (an error stays twice as long). Returns nothing.
+- `confirm(message, { danger, label, detail })` — the admin's own dialog instead
+  of the browser's; returns a Promise of `true` (the confirming button) or
+  `false` (Cancel, or Escape). `message` is the question, `detail` an optional
+  sentence under it, `label` the confirming button's text (default `'OK'`), and
+  `danger: true` draws that button as destructive:
+  `if (await confirm('Delete this contact?', { danger: true, label: 'Delete' })) …`
+- `askText({ title, message, placeholder, value })` — a one-line text prompt;
+  a Promise of the string (it may be empty), or `null` when cancelled.
+  Use these three instead of `alert()`, `confirm()` and `prompt()`.
 - `siteInfo` — the parsed `api/site.json`.
 - `path` — the rest of the route as an array: `#/ops/campaigns/42` gives
   `['campaigns', '42']`, `#/ops` gives `[]` (see Sub-routes below).

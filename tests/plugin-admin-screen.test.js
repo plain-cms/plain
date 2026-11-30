@@ -29,7 +29,7 @@ function fakeElement(tag) {
     setAttribute(k, v) { el.attrs[k] = String(v); },
     addEventListener(type, fn) { (el.listeners[type] ||= []).push(fn); },
     append(...c) { el.children.push(...c); }, replaceChildren(...c) { el.children = c; },
-    remove() {}, showModal() {}, close() { for (const fn of el.listeners.close || []) fn(); },
+    remove() {}, focus() {}, showModal() {}, close() { for (const fn of el.listeners.close || []) fn(); },
     querySelector(selector) { return all(el).find((c) => selector === `link[href="${c.attrs.href}"]`) || null; } };
   return el;
 }
@@ -54,9 +54,10 @@ globalThis.fetch = async (url) => (String(url) === '../api/site.json'
   : new Response('', { status: 404 }));
 
 /** Go to a hash the way a browser does, and wait for the screen to be shown. */
+const realSetTimeout = globalThis.setTimeout;
 async function open(hash) {
   if (hash) { globalThis.location.hash = hash; windowListeners.hashchange(); }
-  for (let i = 0; i < 200 && !byClass(app, 'stamp-screen'); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  for (let i = 0; i < 200 && !byClass(app, 'stamp-screen'); i++) await new Promise((resolve) => realSetTimeout(resolve, 5));
   return byClass(app, 'stamp-screen');
 }
 
@@ -111,6 +112,56 @@ test('a hash change inside a screen opens it again: a new element, the same modu
   const second = await open('#/stamp/b');
   assert.notEqual(first, second, 'the screen function ran again and returned a new element');
   assert.equal(Number(second.attrs['data-opened']), Number(first.attrs['data-opened']) + 1, 'module-level state carried over');
+});
+
+// --- toast, confirm, askText ----------------------------------------------------
+// The admin's own message and dialogs, handed to the screen so it has no reason
+// to call alert(), confirm() or prompt(). The fixture screen asks before it
+// "stamps", then reports the outcome in a toast.
+
+const text = (el) => (typeof el === 'string' ? el : el.children.map(text).join(''));
+const dialogs = () => body.children.filter((el) => el.tag === 'dialog');
+const toasts = () => body.children.filter((el) => el.tag === 'div' && /^toast /.test(el.attrs.class)).map((el) => `${el.attrs.class}: ${text(el)}`);
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('confirm asks in the admin’s dialog and resolves true only for the confirming button', async (t) => {
+  // toast() removes itself with timers; don't let them hold the test process open.
+  globalThis.setTimeout = (fn, ms) => realSetTimeout(fn, ms).unref();
+  t.after(() => { globalThis.setTimeout = realSetTimeout; });
+
+  const screen = await open('#/stamp');
+  const click = screen.listeners.click[0];
+
+  click();
+  const [dialog] = dialogs();
+  assert.equal(dialog.attrs.class, 'ask');
+  assert.equal(text(all(dialog).find((el) => el.tag === 'h2')), 'Stamp it?');
+  assert.equal(text(all(dialog).find((el) => el.tag === 'p')), 'Ink is permanent.');
+  const buttons = all(dialog).filter((el) => el.tag === 'button');
+  assert.deepEqual(buttons.map((el) => [text(el), el.attrs.class]), [['Cancel', ''], ['Stamp', 'danger']]);
+  buttons[1].listeners.click[0]();
+  await settle();
+  assert.deepEqual(toasts(), ['toast toast-success: Stamped.'], 'true → the screen’s toast');
+
+  click();
+  all(dialogs()[1]).find((el) => el.tag === 'button').listeners.click[0](); // Cancel
+  await settle();
+  click();
+  dialogs()[2].close(); // Escape closes the dialog without choosing
+  await settle();
+  assert.deepEqual(toasts().slice(1), ['toast toast-success: Left blank.', 'toast toast-success: Left blank.'], 'Cancel and Escape are both false');
+});
+
+test('askText is the admin’s one-line prompt: the text, or null when cancelled', async () => {
+  // The whole context, by name — the screen API is exactly this and nothing else.
+  assert.equal((await open('#/stamp')).attrs['data-context'], 'apiFetch askText confirm dataScreen h options path siteInfo toast');
+  const { askText } = await import(pathToFileURL(path.join(dist, 'admin', 'js', 'ui.js')).href + stamp);
+  const before = dialogs().length;
+  const answer = askText({ title: 'Name this stamp', value: 'Received' });
+  const dialog = dialogs()[before];
+  assert.equal(all(dialog).find((el) => el.tag === 'input').attrs.value, 'Received');
+  all(dialog).filter((el) => el.tag === 'button').find((el) => text(el) === 'Cancel').listeners.click[0]();
+  assert.equal(await answer, null);
 });
 
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));

@@ -4,7 +4,7 @@
 // UI language rule: never "commit/push/branch" — always "save/publish/history".
 
 import { auth, inDemo, configureSite, repoDir, repoInfo, getFile, updateFile, listDir, commitsFor, runFor, dispatchWorkflow, updatePull, mergePull, cmpVersion } from './github.js';
-import { h, show, toast, timeAgo, watchBuild, ask } from './ui.js';
+import { h, show, toast, timeAgo, watchBuild, ask, askText, confirm } from './ui.js';
 import { editorScreen } from './editor.js';
 import { mediaScreen } from './media.js';
 import { aiSettings } from './ai.js';
@@ -434,6 +434,7 @@ async function pluginScreen(entry, path) {
   return shell(entry.id, await screen({
     h,
     siteInfo,
+    toast, confirm, askText, // the admin's own message and dialogs — instead of alert(), confirm() and prompt()
     path, // #/<id>/a/b → ['a', 'b']: the screen's own sub-route; it is opened afresh on every change
     dataScreen: (spec) => dataScreen(siteInfo, spec),
     apiFetch: (path, init) => apiFetch(siteInfo, path, init),
