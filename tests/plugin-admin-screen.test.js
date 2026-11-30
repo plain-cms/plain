@@ -20,6 +20,31 @@ const dist = path.join(root, 'dist');
 fs.rmSync(root, { recursive: true, force: true });
 fs.cpSync(path.join(here, 'fixtures', 'site'), root, { recursive: true });
 for (const dir of ['admin', 'lib']) fs.cpSync(path.join(here, '..', dir), path.join(root, dir), { recursive: true });
+
+// A second plugin, "ops", written into this copy only (the fixture itself is the
+// golden build): two screens sharing one stylesheet, a module split over a
+// subfolder, and a screen the test can hold back while it is loading.
+const write = (file, text) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), text); };
+write('plugins/ops/plugin.json', JSON.stringify({ name: 'ops', version: '1.0.0', description: 'Test plugin: two admin screens.', options: { pageSize: 50 },
+  admin: { js: 'admin.js', css: 'admin.css', files: ['lib/gate.js', 'names.js'], screens: [{ id: 'ops', label: 'Operations' }, { id: 'ops-log', label: 'Log' }] } }));
+write('plugins/ops/admin.css', '.ops-screen { font-weight: 600; }\n');
+write('plugins/ops/names.js', "export const hook = 'opsGate';\n");
+write('plugins/ops/lib/gate.js', `import { hook } from '../names.js';
+// #/ops/slow stays "Loading…" until the test resolves or rejects this.
+export const gate = () => new Promise((resolve, reject) => { globalThis[hook] = { resolve, reject }; });
+`);
+write('plugins/ops/admin.js', `import { gate } from './lib/gate.js';
+const screen = (id) => async (ctx) => {
+  globalThis.opsSiteInfo = ctx.siteInfo;
+  if (ctx.path[0] === 'slow') await gate();
+  return ctx.h('p', { class: 'ops-screen', 'data-screen': id, 'data-path': JSON.stringify(ctx.path), 'data-options': JSON.stringify(ctx.options) });
+};
+export const later = () => import('./lib/gate.js');
+export default { screens: { ops: screen('ops'), 'ops-log': screen('ops-log') } };
+`);
+const config = JSON.parse(fs.readFileSync(path.join(root, 'site.config.json'), 'utf8'));
+write('site.config.json', JSON.stringify({ ...config, plugins: [...config.plugins, 'ops'] }));
+
 await build({ root, outDir: dist, quiet: true });
 const published = JSON.parse(fs.readFileSync(path.join(dist, 'api', 'site.json'), 'utf8'));
 
@@ -55,10 +80,14 @@ globalThis.fetch = async (url) => (String(url) === '../api/site.json'
 
 /** Go to a hash the way a browser does, and wait for the screen to be shown. */
 const realSetTimeout = globalThis.setTimeout;
-async function open(hash) {
-  if (hash) { globalThis.location.hash = hash; windowListeners.hashchange(); }
-  for (let i = 0; i < 200 && !byClass(app, 'stamp-screen'); i++) await new Promise((resolve) => realSetTimeout(resolve, 5));
-  return byClass(app, 'stamp-screen');
+const go = (hash) => { globalThis.location.hash = hash; windowListeners.hashchange(); };
+async function until(found) {
+  for (let i = 0; i < 200 && !found(); i++) await new Promise((resolve) => realSetTimeout(resolve, 5));
+  return found();
+}
+async function open(hash, shown = 'stamp-screen') {
+  if (hash) go(hash);
+  return until(() => byClass(app, shown));
 }
 
 // index.html loads js/app.js with the build's ?v= stamp, and the admin's other
@@ -68,7 +97,7 @@ await import(pathToFileURL(path.join(dist, 'admin', 'js', 'app.js')).href + stam
 
 test('a screen receives its plugin’s resolved options: manifest defaults under pluginOptions.<name>', async () => {
   // The fixture's manifest says note: "default-note", its site.config.json says "from-config".
-  assert.deepEqual(published.pluginOptions, { stamp: { note: 'from-config', unchanged: 'keep' } });
+  assert.deepEqual(published.pluginOptions, { stamp: { note: 'from-config', unchanged: 'keep' }, ops: { pageSize: 50 } });
   const screen = await open();
   assert.ok(screen, 'the stamp screen is shown');
   assert.equal(screen.attrs['data-note'], 'from-config');
@@ -162,6 +191,58 @@ test('askText is the admin’s one-line prompt: the text, or null when cancelled
   assert.equal(all(dialog).find((el) => el.tag === 'input').attrs.value, 'Received');
   all(dialog).filter((el) => el.tag === 'button').find((el) => text(el) === 'Cancel').listeners.click[0]();
   assert.equal(await answer, null);
+});
+
+// --- a second plugin: a screen that is slow to load -------------------------------
+// "ops" is written into the test's copy of the site at the top of this file.
+
+const opsShown = () => byClass(app, 'ops-screen');
+
+// The admin has always opened a screen by awaiting it and then showing it. With
+// sub-routes a screen per record is the normal case, and such a screen waits
+// for its backend before it returns: open campaign 41, then 42 before 41 has
+// answered, and 41 used to land on top of 42 under 42's address.
+test('a screen still loading when the address changes again never replaces the newer one', async (t) => {
+  const token = store['plain.token'];
+  t.after(() => { store['plain.token'] = token; });
+  const held = async (hash) => { go(hash); const gate = await until(() => globalThis.opsGate); delete globalThis.opsGate; return gate; };
+
+  let slow = await held('#/ops/slow/41');
+  const fast = await open('#/ops/fast/42', 'ops-screen');
+  assert.equal(fast.attrs['data-path'], '["fast","42"]');
+  slow.resolve();
+  await settle(); await settle();
+  assert.equal(opsShown(), fast, 'the slow screen resolved after the newer one was shown, and was dropped');
+
+  // The same when the overtaken screen fails: no error screen over the newer one.
+  slow = await held('#/ops/slow/41');
+  const log = await open('#/ops-log', 'ops-screen');
+  slow.reject(new Error('campaign 41 could not be loaded'));
+  await settle(); await settle();
+  assert.equal(opsShown(), log);
+  assert.ok(!byClass(app, 'error-screen'), 'a failure of the overtaken screen is not shown');
+
+  // And when the admin went back to its sign-in screen meanwhile (an expired
+  // sign-in found by apiFetch): what the screen then returns or throws is dropped.
+  slow = await held('#/ops/slow/41');
+  delete store['plain.token'];
+  windowListeners['plain:signed-out']();
+  const signin = () => all(app).find((el) => el.tag === 'input' && el.attrs.type === 'password');
+  assert.ok(signin(), 'the sign-in screen');
+  slow.reject(new Error('Your GitHub sign-in has expired — sign in again.'));
+  await settle(); await settle();
+  assert.ok(signin() && !byClass(app, 'error-screen'), 'still the sign-in screen');
+  store['plain.token'] = token;
+
+  // Nothing is dropped while the address stays put: a slow screen is shown when
+  // it is ready, and its failure is reported.
+  slow = await held('#/ops/slow/7');
+  assert.ok(byClass(app, 'loading') && !opsShown(), 'Loading… while it waits');
+  slow.resolve();
+  assert.equal((await until(opsShown)).attrs['data-path'], '["slow","7"]');
+  slow = await held('#/ops/slow/8');
+  slow.reject(new Error('campaign 8 could not be loaded'));
+  assert.match(text(await until(() => byClass(app, 'error-screen'))), /campaign 8 could not be loaded/);
 });
 
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));

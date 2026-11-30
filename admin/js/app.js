@@ -442,7 +442,9 @@ async function pluginScreen(entry, path) {
   }));
 }
 
+let routed = 0; // counts route() calls: what an earlier call was still loading is dropped, so a slow screen never lands on top of the one opened after it
 async function route() {
+  const turn = ++routed, latest = (el) => { if (turn === routed) show(el); };
   if (!auth.signedIn) return show(signinScreen());
   const [head, ...rest] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   const screen = routes[head || ''];
@@ -450,9 +452,9 @@ async function route() {
   if (!screen && !plugin) { location.hash = '#/'; return; }
   show(h('p', { class: 'loading' }, 'Loading…'));
   try {
-    show(plugin ? await pluginScreen(plugin, rest.filter(Boolean)) : await screen(...rest));
+    latest(plugin ? await pluginScreen(plugin, rest.filter(Boolean)) : await screen(...rest));
   } catch (error) {
-    show(shell('', h('div', { class: 'error-screen' },
+    latest(shell('', h('div', { class: 'error-screen' },
       h('h1', {}, 'Something went wrong'),
       h('p', {}, error.message),
       h('button', { onclick: route }, 'Try again'))));

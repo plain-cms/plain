@@ -380,7 +380,11 @@ element it returns replaces the old one. So what the address should remember
 across those re-opens (a list already fetched, a filter) goes in a variable at
 the top of `admin.js`: the module is imported once per page load, so its scope
 survives when the element does not. Unsaved form input is lost on navigation,
-as everywhere in the admin.
+as everywhere in the admin. Only the latest open is shown: if the address
+changes again while your function is still waiting (for its backend, say), the
+element it then returns — or the error it throws — is discarded, so a slow
+record never lands on top of the one opened after it. Your function still runs
+to its end, so don't start something in it that must not happen twice.
 
 `admin.js` is published to `/plugins/<name>/admin.js` like a client asset but is
 **never injected into the published site** — the admin imports it on demand when
