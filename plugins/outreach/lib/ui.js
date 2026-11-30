@@ -19,32 +19,42 @@ export function focusKeeper() {
     /** Small forms open in the region: while there is one, don't redraw under it. */
     open: 0,
     mark(key, el) { marks.set(key, el); return el; },
-    /** Focus the first of `keys` that exists. */
-    focus(keys = []) {
+    /** Focus the first of `keys` that exists. `scroll: false` leaves the page where the reader has it. */
+    focus(keys = [], scroll = true) {
       const el = keys.map((key) => marks.get(key)).find(Boolean);
-      el?.focus();
+      el?.focus({ preventScroll: !scroll });
       return Boolean(el);
     },
-    /** Draw again (`draw` marks the new controls), then focus the first of `prefer` that exists, else the control that had it. */
+    /**
+     * Draw again (`draw` marks the new controls), then focus the first of
+     * `prefer` that exists (the owner did something: the page may follow),
+     * else the control that had the focus — without scrolling to it: a redraw
+     * nobody asked for (the auto-refresh) must not move the page under a
+     * reader who has scrolled elsewhere.
+     */
     redraw(draw, prefer = []) {
       const active = globalThis.document?.activeElement;
       const had = active ? [...marks].find(([, el]) => el === active)?.[0] : null;
       marks = new Map();
       keeper.open = 0;
       draw();
-      keeper.focus([...prefer, ...(had ? [had] : [])]);
+      if (!keeper.focus(prefer) && had) keeper.focus([had], false);
     },
   };
   return keeper;
 }
 
-/** The blocks, bound to the admin's h(). */
-export function kit(h) {
+/**
+ * The blocks, bound to the admin's h(). `follow(event, href)` is called for a
+ * click on a link to another place in this screen (a tab, a campaign), so the
+ * screen can go there itself instead of being opened again by the admin.
+ */
+export function kit(h, follow = () => {}) {
   /** replaceChildren that takes nested lists and skips null. */
   const put = (el, ...children) => { el.replaceChildren(...children.flat(Infinity).filter((c) => c != null && c !== false)); return el; };
   const notice = (text, kind) => h('p', kind === 'error' ? { class: 'outreach-error', role: 'alert' } : { class: 'muted', role: 'status' }, text);
   const actions = (...buttons) => h('span', { class: 'outreach-actions' }, buttons);
-  const link = (href, text, attrs = {}) => h('a', { href, ...attrs }, text);
+  const link = (href, text, attrs = {}) => h('a', { href, onclick: href.startsWith('#/') ? (e) => follow(e, href) : null, ...attrs }, text);
   /** A table cell with a class of its own: cell(text, 'muted'). */
   const cell = (content, cls) => ({ cell: true, content, cls });
 
@@ -56,11 +66,20 @@ export function kit(h) {
     h('div', { class: 'stat-value' }, value), h('div', { class: 'stat-label' }, label),
     hint ? h('div', { class: 'outreach-hint' }, hint) : null);
 
-  /** A fold-out line under a table row, for a small form: closed until open(form). */
+  /**
+   * A fold-out line under a table row: a small form (closed until open(form)),
+   * and what the backend said when it refused an action on that row
+   * (say(text); '' takes it away) — there, not thousands of pixels up the page.
+   */
   const drawer = (keeper) => {
-    const d = { slot: h('div', { class: 'outreach-drawer' }), row: null, isOpen: false,
-      open(...children) { put(d.slot, children); if (d.row) d.row.hidden = false; if (!d.isOpen && keeper) keeper.open++; d.isOpen = true; },
-      close() { put(d.slot); if (d.row) d.row.hidden = true; if (d.isOpen && keeper) keeper.open--; d.isOpen = false; } };
+    const said = h('p', { class: 'outreach-error', role: 'alert' });
+    const form = h('div', {});
+    const d = { slot: h('div', { class: 'outreach-drawer' }, said, form), row: null, isOpen: false, text: '',
+      get shown() { return d.isOpen || Boolean(d.text); },
+      show() { if (d.row) d.row.hidden = !d.shown; },
+      open(...children) { put(form, children); if (!d.isOpen && keeper) keeper.open++; d.isOpen = true; d.show(); },
+      close() { put(form); if (d.isOpen && keeper) keeper.open--; d.isOpen = false; d.show(); },
+      say(text) { d.text = text || ''; put(said, d.text); d.show(); } };
     return d;
   };
 
@@ -85,7 +104,7 @@ export function kit(h) {
       const cells = Array.isArray(row) ? row : row.cells;
       const main = h('tr', {}, cells.map(td));
       if (!row.drawer) return main;
-      row.drawer.row = h('tr', { class: 'outreach-detail', hidden: '' }, h('td', { colspan: span }, row.drawer.slot));
+      row.drawer.row = h('tr', { class: 'outreach-detail', hidden: row.drawer.shown ? null : '' }, h('td', { colspan: span }, row.drawer.slot));
       return [main, row.drawer.row];
     });
     return h('div', { class: 'outreach-scroll' }, h('table', { class: `data-table outreach-table${kind ? ` ${kind}` : ''}` },
@@ -118,7 +137,9 @@ export function kit(h) {
   /**
    * A small form where the browser's prompt() used to be. Save runs `run`,
    * which closes the form itself when it worked; what it throws is shown beside
-   * the buttons and the form stays. Cancel and Escape call `close`.
+   * the buttons and the form stays. Close and Escape call `close`. (The
+   * button says "Close", not "Cancel": a campaign's own "Cancel campaign"
+   * sits right above it.)
    */
   const smallForm = ({ title, controls, save = 'Save', run, close }) => {
     const error = h('p', { class: 'outreach-error', role: 'alert' });
@@ -131,29 +152,32 @@ export function kit(h) {
         try { await run(); } catch (err) { put(error, err.message); } finally { submit.disabled = false; }
       },
       onkeydown: (e) => { if (e.key === 'Escape') close(); } },
-    controls, h('div', { class: 'outreach-actions' }, submit, h('button', { type: 'button', onclick: close }, 'Cancel')), error);
+    controls, h('div', { class: 'outreach-actions' }, submit, h('button', { type: 'button', onclick: close }, 'Close')), error);
   };
 
   /**
    * The five tabs as a real tablist: one tab stop, arrow keys move between the
    * tabs, Enter or Space opens one. Each tab is a link, so it can be copied or
-   * opened in another window; opening one changes the address, and the admin
-   * then opens the screen again on that tab.
+   * opened in another window; a plain click goes to `follow`, like any link
+   * inside the screen. select(id) marks the tab that is open.
    */
-  const tablist = (tabs, current, hrefOf, onopen) => {
-    const els = tabs.map(([id, label]) => h('a', { role: 'tab', id: `outreach-tab-${id}`, href: hrefOf(id), class: id === current ? 'outreach-tab current' : 'outreach-tab',
-      'aria-selected': String(id === current), 'aria-controls': 'outreach-panel', tabindex: id === current ? '0' : '-1' }, label));
+  const tablist = (tabs, hrefOf) => {
+    const els = tabs.map(([id, label]) => h('a', { role: 'tab', id: `outreach-tab-${id}`, href: hrefOf(id), 'aria-controls': 'outreach-panel',
+      onclick: (e) => follow(e, hrefOf(id)) }, label));
     const el = h('div', { class: 'outreach-tabs', role: 'tablist', 'aria-label': 'Outreach',
-      onclick: (e) => { if (els.includes(e.target)) onopen(); },
       onkeydown: (e) => {
         const at = els.indexOf(e.target);
         if (at < 0) return;
         const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: els.length - 1 }[e.key];
         if (to !== undefined) { e.preventDefault(); els[(to + els.length) % els.length].focus(); }
-        if (e.key === ' ') { e.preventDefault(); onopen(); globalThis.location.hash = hrefOf(tabs[at][0]); }
-        if (e.key === 'Enter') onopen();
+        if (e.key === ' ') follow(e, hrefOf(tabs[at][0])); // Enter on a link is a click already
       } }, els);
-    return { el, current: els[tabs.findIndex(([id]) => id === current)] };
+    const select = (current) => tabs.forEach(([id], i) => {
+      els[i].setAttribute('class', id === current ? 'outreach-tab current' : 'outreach-tab');
+      els[i].setAttribute('aria-selected', String(id === current));
+      els[i].setAttribute('tabindex', id === current ? '0' : '-1');
+    });
+    return { el, els, select };
   };
 
   return { h, put, notice, actions, link, cell, tile, drawer, table, field, fill, select, checks, smallForm, tablist };

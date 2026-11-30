@@ -23,6 +23,8 @@ export const complaintLevel = (p) => (p == null ? null : p >= 0.5 ? 'bad' : p >=
 export const when = (s) => { const d = new Date(s); return s && !isNaN(d) ? d.toLocaleString() : ''; };
 /** "a, b ,c" → ['a', 'b', 'c']. */
 export const list = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+/** A long text cut at `max` characters, with an ellipsis so it does not read as if it ended there. */
+export const clip = (text, max) => { const t = String(text || ''); return t.length > max ? `${t.slice(0, max).trimEnd()}…` : t; };
 const plural = (n, one, many) => (Number(n) === 1 ? one : many);
 const strings = (value) => [...new Set((Array.isArray(value) ? value : []).filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()))];
 const object = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
@@ -76,18 +78,23 @@ export const href = (...segments) => `#/outreach${segments.filter((s) => s != nu
 /**
  * "Where was I, and what do I do next?", from the summary alone and in this
  * order: what blocks all sending; campaigns the backend paused; drafts waiting
- * for a test and a Start; campaigns sending; new contacts no campaign has
- * picked up. An empty list means nothing is waiting.
+ * for a test and a Start; campaigns sending; then the contacts — none at all
+ * yet (import a list), or new ones no campaign has picked up. An empty list
+ * means nothing is waiting.
  *
- * `fresh` is contacts with status "new" less everything queued in an open
- * campaign. A contact stays "new" until its email has gone out, so that is
- * exact unless an open campaign also queues people already contacted (a
- * follow-up) — then the step says "About".
+ * The summary counts contacts with status "new" and, per open campaign, the
+ * emails still queued; it does not say which contacts those emails are for.
+ * So the last step is exact only when no campaign is open. With open
+ * campaigns it says "About" (new less queued), and when the queue is as long
+ * as the list of new contacts it says only that they may already be queued:
+ * a follow-up queues people who are not new, so the subtraction cannot tell.
  */
 export function nextSteps(summary) {
   const s = object(summary);
   const campaigns = Array.isArray(s.campaigns) ? s.campaigns : [];
   const blockers = strings(s.settings?.blockers);
+  const byStatus = object(s.contacts?.byStatus);
+  const total = Number(s.contacts?.total ?? Object.values(byStatus).reduce((n, x) => n + (Number(x) || 0), 0)) || 0;
   const steps = [];
   if (blockers.length) steps.push({ kind: 'blocked', text: 'Nothing can be sent yet.', items: blockers });
   const emails = (n) => `${num(n)} ${plural(n, 'email', 'emails')}`;
@@ -100,11 +107,16 @@ export function nextSteps(summary) {
   for (const c of campaigns.filter((x) => x.status === 'sending')) {
     steps.push({ kind: 'sending', campaign: c, text: `“${c.name}” is sending: ${num(c.sentToday)} of ${num(c.dailyLimit)} today, ${num(c.queued)} still queued.` });
   }
+  const fresh = Number(byStatus.new) || 0;
   const queued = campaigns.filter((c) => OPEN.includes(c.status)).reduce((n, c) => n + (c.queued || 0), 0);
-  const fresh = Math.max(0, (s.contacts?.byStatus?.new || 0) - queued);
-  if (fresh > 0) {
-    steps.push({ kind: 'contacts', count: fresh, approximate: queued > 0,
-      text: `${queued > 0 ? 'About ' : ''}${num(fresh)} new ${plural(fresh, 'contact is', 'contacts are')} not in any campaign yet.` });
+  if (!total) steps.push({ kind: 'import', text: 'No contacts yet. Import a list to begin.' });
+  else if (fresh > queued) {
+    const left = fresh - queued;
+    steps.push({ kind: 'contacts', count: left, approximate: queued > 0,
+      text: `${queued > 0 ? 'About ' : ''}${num(left)} new ${plural(left, 'contact is', 'contacts are')} not in any campaign yet.` });
+  } else if (fresh > 0) {
+    steps.push({ kind: 'contacts', count: fresh, approximate: true,
+      text: `${num(fresh)} ${plural(fresh, 'contact is', 'contacts are')} new; ${plural(fresh, 'it', 'some or all of them')} may already be queued in an open campaign.` });
   }
   return steps;
 }
@@ -148,8 +160,20 @@ export function errorMessage(data, status) {
   return said ? said.trim() : `The backend answered ${status} without saying why.`;
 }
 
-/** What the "Contact number" box holds → null (a sample contact), a number, or the id as text (a backend with string ids). */
-export const contactRef = (text) => { const t = String(text ?? '').trim(); return !t ? null : /^\d+$/.test(t) ? Number(t) : t; };
+/**
+ * What the "Contact number" box holds → null (a sample contact), a number, or
+ * the id as text. Text that is not all digits is an id only for a backend
+ * whose ids are text (`textIds`: the screen has seen one); for any other it is
+ * a slip of the hand, refused here so the backend is not asked for a contact
+ * that cannot exist and the owner is not shown its answer to a different question.
+ */
+export function contactRef(text, textIds = true) {
+  const t = String(text ?? '').trim();
+  if (!t) return null;
+  if (/^\d+$/.test(t)) return Number(t);
+  if (!textIds) throw new Error(`“${t}” is not a contact number. Use the number in a contact’s Preview link, or leave the box empty for a sample contact.`);
+  return t;
+}
 
 /**
  * The body of POST /outreach/contacts/{id} for an edit: only the fields that
@@ -280,6 +304,23 @@ export function csv(text, delimiter = ',') {
 }
 
 // --- auto-refresh ---------------------------------------------------------------
+
+/**
+ * `work` one call at a time, in the order asked: a call made while another is
+ * out waits for it. So a refresh after an action never overlaps the timer's
+ * refresh, and the answer asked for last is the one drawn last. `busy` is true
+ * while any call is out or waiting.
+ */
+export function inTurn(work) {
+  let last = Promise.resolve(), waiting = 0;
+  const run = (...args) => {
+    waiting++;
+    last = last.catch(() => {}).then(() => work(...args)).finally(() => { waiting--; });
+    return last;
+  };
+  Object.defineProperty(run, 'busy', { get: () => waiting > 0 });
+  return run;
+}
 
 /**
  * Keep the campaign figures current while a campaign is sending, and only then.

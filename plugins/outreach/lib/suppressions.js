@@ -1,7 +1,7 @@
 // plugins/outreach/lib/suppressions.js — the "Do not contact" tab: the list of
 // addresses and whole domains that are never written to, with a search box.
 
-import { num, when, chunks } from './core.js';
+import { num, when, clip, chunks } from './core.js';
 import { focusKeeper } from './ui.js';
 
 /** As many rows as one request asks for; the search finds what lies beyond them. */
@@ -27,7 +27,7 @@ export function suppressions(app) {
         // `total` is the size of the whole list, with or without a search.
         put(count, q ? `${num(items.length)} of ${num(total)} entries have “${q}” in the address.`
           : `${num(total)} ${total === 1 ? 'entry' : 'entries'}. A bare domain stops everyone there.${total > items.length ? ` Showing the newest ${num(items.length)}: search to find an older one.` : ''}`);
-        put(result, table(['Address or domain', 'Why', 'Detail', 'Since', '~Actions'], items.map((x) => [x.email, x.reason, cell((x.detail || '').slice(0, 120), 'muted'), when(x.createdAt),
+        put(result, table(['Address or domain', 'Why', 'Detail', 'Since', '~Actions'], items.map((x) => [x.email, x.reason, cell(clip(x.detail, 120), 'muted'), when(x.createdAt),
           // Only what a person put there can be taken off again; a bounce, a complaint or an unsubscribe stays.
           x.reason === 'manual' || x.reason === 'invalid' ? h('button', { type: 'button', 'aria-label': `Remove ${x.email}`, onclick: (e) => app.busy(e.target, async () => {
             if (!(await app.confirm(`Allow emails to ${x.email} again?`, { label: 'Remove', detail: 'It comes off the do-not-contact list.' }))) return;

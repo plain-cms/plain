@@ -15,10 +15,13 @@
 // sent until a campaign is started, and then only by the backend's own sender.
 //
 // The address remembers the tab and the open record (#/outreach/campaigns/42).
-// The admin opens the screen again on every change of the address, so what
-// must outlive that is kept in `state` below; the files in lib/ hold one tab each.
+// A link or a tab inside the screen is followed in place: the address moves
+// (history.pushState) and only the tab's panel is drawn again, from the summary
+// already held. A pasted address, a reload, Back and Forward go through the
+// admin, which opens the screen again; what must outlive that is kept in
+// `state` below. The files in lib/ hold one tab each.
 
-import { TABS, settings, route, href, errorMessage, autoRefresh } from './lib/core.js';
+import { TABS, settings, route, href, errorMessage, autoRefresh, inTurn } from './lib/core.js';
 import { kit } from './lib/ui.js';
 import { overview } from './lib/overview.js';
 import { contacts } from './lib/contacts.js';
@@ -34,8 +37,8 @@ const state = {
   offset: 0,           // …and its page
   selected: null,      // contact ids ticked for "New campaign from selected"
   previewSeen: false,  // a contact carried a `preview` field: the backend has per-contact site links
+  textIds: false,      // a contact's id was text, not a number: the "Contact number" box takes any text
   catalog: null,       // GET /outreach/templates, asked once (a Promise)
-  focusTab: false,     // a tab was just opened: put the focus back on it once the screen is drawn
 };
 
 const storage = {
@@ -50,8 +53,7 @@ export default {
       const recall = (key) => storage.get(`${cfg.prefix}.outreach.${key}`);
       const remember = (key, value) => storage.set(`${cfg.prefix}.outreach.${key}`, value);
       // The address decides the tab; the one remembered is only for "#/outreach" with nothing after it.
-      const { tab, rest } = route(ctx.path, recall('tab'));
-      remember('tab', tab);
+      let at = route(ctx.path, recall('tab'));
 
       /** GET (no body) or POST JSON. Resolves the parsed answer (null for a 204); rejects with the backend's own words and the status. */
       async function call(path, body) {
@@ -65,15 +67,27 @@ export default {
         return data;
       }
 
-      const ui = kit(ctx.h);
+      /** Go to another place in this screen (set once the screen is drawn). */
+      let go = (hash) => { globalThis.location.hash = hash; };
+      // A plain click on a link to this screen is followed in place; with a modifier key or another button it is the browser's (a new window).
+      const ui = kit(ctx.h, (event, hash) => {
+        if (!hash.startsWith('#/outreach') || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        go(hash, event.target);
+      });
       const { h, put } = ui;
-      // What went wrong with the last action, kept on the page: a toast is gone in eight seconds, a list of blockers takes longer to read.
+      // What went wrong with the last action that has no line of its own, kept on the page: a toast is gone in eight seconds.
       const problem = h('p', { class: 'outreach-error outreach-problem', role: 'alert' });
+      let loop = null;
       const app = {
         ...ui, cfg, state, call, recall, remember,
         summary: null,
+        /** Campaign id → what the backend said when it refused the last action on it. Shown with the campaign until the next action on it. */
+        refused: new Map(),
+        /** Buttons at work right now. The refresh timer waits for them: it must not draw a fresh, enabled button over the one that is busy. */
+        acting: 0,
         toast: ctx.toast, confirm: ctx.confirm,
-        go: (hash) => { globalThis.location.hash = hash; },
+        go: (hash) => go(hash),
         /** The backend's templates, asked once per page load; `fresh` asks again (the Templates tab). A failure is not kept. */
         catalog(fresh = false) {
           if (fresh || !state.catalog) {
@@ -83,11 +97,25 @@ export default {
           }
           return state.catalog;
         },
-        /** Run a button's work with the button disabled; a failure is said in a toast and stays in the line above the tab. */
-        async busy(button, work) {
+        /**
+         * Run a button's work with the button disabled. A failure is said in a toast and stays on the page: through
+         * `say` when the button has a line of its own nearby (say(text); '' takes it away), else in the line above the tabs.
+         * A disabled button loses the keyboard focus and a dialog cannot give it back, so when the work ends with the
+         * focus nowhere (the owner answered Cancel, the backend refused) the button gets it again.
+         */
+        async busy(button, work, say = (text) => put(problem, text)) {
           button.disabled = true;
+          app.acting++;
           put(problem);
-          try { return await work(); } catch (error) { put(problem, error.message); ctx.toast(error.message, 'error'); } finally { button.disabled = false; }
+          say('');
+          try { return await work(); } catch (error) { say(error.message); ctx.toast(error.message, 'error'); } finally {
+            app.acting--;
+            button.disabled = false;
+            // "Nowhere" is <body>, or a button of the dialog that has just closed and is about to be taken out of the page.
+            const active = globalThis.document?.activeElement;
+            const nowhere = !active || active === globalThis.document?.body || Boolean(active.closest?.('dialog:not([open])'));
+            if (button.isConnected !== false && nowhere) button.focus({ preventScroll: true });
+          }
         },
         /** After an action changed a campaign: fetch the figures again, draw them, and keep refreshing if something now sends. */
         changed: async () => {},
@@ -103,18 +131,46 @@ export default {
         // Called with the summary on the first load and on every Refresh.
         render: (summary) => {
           app.summary = summary || {};
-          const view = VIEWS[tab](app, app.summary, rest);
-          const tabs = ui.tablist(TABS, tab, (id) => href(id), () => { state.focusTab = true; });
-          const root = h('div', { class: 'outreach' }, tabs.el, problem,
-            h('div', { id: 'outreach-panel', role: 'tabpanel', 'aria-labelledby': `outreach-tab-${tab}` }, view.el));
-          if (view.refresh) {
-            // While a campaign is sending, its figures refresh by themselves. The loop belongs to this drawing of the
-            // screen and ends itself once `root` has left the page (another screen, another tab, a Refresh).
-            const loop = autoRefresh({ sending: view.sending, alive: () => root.isConnected !== false, tick: () => (view.idle() ? view.refresh() : null) });
-            app.changed = async (prefer) => { await view.refresh(prefer); loop.start(); };
-            app.watch = loop.start;
-          }
-          if (state.focusTab) { state.focusTab = false; setTimeout(() => tabs.current.focus(), 0); }
+          app.refused.clear();
+          const tabs = ui.tablist(TABS, (id) => href(id));
+          const panel = h('div', { id: 'outreach-panel', role: 'tabpanel', tabindex: '-1' });
+          const root = h('div', { class: 'outreach' }, tabs.el, problem, panel);
+          let shown = null;
+
+          /** Draw the tab `at` names into the panel. `fresh`: the summary was fetched just now; otherwise the tab is drawn from the one held and reads its figures again by itself. */
+          const open = (fresh) => {
+            loop?.stop();
+            remember('tab', at.tab);
+            put(problem);
+            tabs.select(at.tab);
+            panel.setAttribute('aria-labelledby', `outreach-tab-${at.tab}`);
+            const view = shown = VIEWS[at.tab](app, app.summary, at.rest, !fresh);
+            put(panel, view.el);
+            app.changed = async () => {};
+            app.watch = () => {};
+            if (!view.refresh) return;
+            // While a campaign is sending, its figures refresh by themselves. One refresh at a time, the timer's and an
+            // action's alike. The loop belongs to this drawing of this tab and ends itself once that is gone.
+            const refresh = inTurn(view.refresh);
+            const mine = loop = autoRefresh({ sending: view.sending, alive: () => shown === view && root.isConnected !== false, tick: () => (view.idle() && !refresh.busy && !app.acting ? refresh() : null) });
+            app.changed = async (prefer) => { await refresh(prefer); mine.start(); };
+            app.watch = mine.start;
+            if (!fresh && view.fromSummary) app.changed().catch((error) => put(problem, error.message));
+          };
+
+          go = (hash, from) => {
+            if (!globalThis.history?.pushState) { globalThis.location.hash = hash; return; } // the admin opens the screen again
+            if (globalThis.location.hash !== hash) globalThis.history.pushState(null, '', hash);
+            at = route(hash.split('/').slice(2).filter(Boolean).map(decodeURIComponent), '');
+            open(false);
+            // A tab that was pressed is still there and keeps the focus. Anything else pressed is gone with the old
+            // panel: the new one takes the focus and the page returns to its top, as when the admin opens a screen.
+            if (tabs.els.includes(from)) return;
+            globalThis.scrollTo?.(0, 0);
+            panel.focus({ preventScroll: true });
+          };
+
+          open(true);
           return root;
         },
       });

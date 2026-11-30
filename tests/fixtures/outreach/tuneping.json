@@ -17,7 +17,7 @@
     "settings": {
       "transport": "ses",
       "from": "Tuneping <hello@tuneping.test>",
-      "replyTo": "victor@tuneping.test",
+      "replyTo": "press@tuneping.test",
       "region": "eu-central-1",
       "configurationSet": "tuneping-outreach",
       "dailyLimit": 2000,

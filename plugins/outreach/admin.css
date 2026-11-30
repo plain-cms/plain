@@ -15,7 +15,11 @@
 .outreach h3 { font-size: 0.95rem; margin: 1.25rem 0 0.4rem; }
 .outreach-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .outreach-error { color: var(--danger); }
-.outreach-problem:empty, .outreach-small-form .outreach-error:empty { display: none; }
+.outreach-problem:empty, .outreach-refused:empty, .outreach-drawer > .outreach-error:empty, .outreach-small-form .outreach-error:empty { display: none; }
+.outreach-drawer > .outreach-error { margin: 0 0 0.5rem; }
+.outreach-refused { flex-basis: 100%; }
+/* The panel takes the focus after a link inside the screen was followed, so a keyboard starts at its top; it is not a control and shows no ring. */
+.outreach [role="tabpanel"]:focus { outline: none; }
 .outreach-problem { border: 1px solid var(--danger); border-radius: var(--radius); padding: 0.6rem 0.9rem; margin: 0 0 1rem; }
 .outreach-hint { display: block; font-size: 0.8rem; font-weight: 400; color: var(--muted); }
 .outreach-count { margin: 0.75rem 0 0; }
@@ -91,8 +95,9 @@
    shows its column's name (data-label, set by lib/ui.js), numbers sit two to a
    line, and nothing needs sideways scrolling. The breakpoints measure the
    screen's own width, not the window's: a seven- or eleven-column table
-   (class "wide") folds earlier than a five-column one. The two blocks are the
-   same rules; CSS has no way to share them between two container queries. */
+   (class "wide") folds earlier than a five-column one. A cell with nothing in
+   it is left out, so no label stands alone. The two blocks are the same
+   rules; CSS has no way to share them between two container queries. */
 @container outreach (max-width: 40rem) {
   .outreach-table, .outreach-table tbody { display: block; }
   .outreach-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -100,6 +105,7 @@
   .outreach-table td, .outreach-table td.num { display: block; grid-column: 1 / -1; border: 0; padding: 0; text-align: left; min-width: 0; }
   .outreach-table td.num { grid-column: auto; }
   .outreach-table td[data-label]::before { content: attr(data-label); display: block; font-size: 0.75rem; color: var(--muted); }
+  .outreach-table td:empty { display: none; }
   .outreach-table tr.outreach-detail { display: block; border-bottom: 1px solid var(--border); padding-top: 0; }
   .outreach-table tr:has(+ tr.outreach-detail:not([hidden])) { border-bottom: 0; }
 }
@@ -110,6 +116,7 @@
   .outreach-table.wide td, .outreach-table.wide td.num { display: block; grid-column: 1 / -1; border: 0; padding: 0; text-align: left; min-width: 0; }
   .outreach-table.wide td.num { grid-column: auto; }
   .outreach-table.wide td[data-label]::before { content: attr(data-label); display: block; font-size: 0.75rem; color: var(--muted); }
+  .outreach-table.wide td:empty { display: none; }
   .outreach-table.wide tr.outreach-detail { display: block; border-bottom: 1px solid var(--border); padding-top: 0; }
   .outreach-table.wide tr:has(+ tr.outreach-detail:not([hidden])) { border-bottom: 0; }
 }
@@ -118,9 +125,10 @@
 @media (pointer: coarse), (max-width: 760px) {
   .outreach button, .outreach .button, .outreach select, .outreach input:not([type="checkbox"]), .outreach summary, .outreach-tab { min-height: 44px; }
   .outreach button.linklike, .outreach a:not(.outreach-tab) { display: inline-flex; align-items: center; min-height: 44px; }
-  .outreach button.linklike { padding: 0 0.4rem; }
-  .outreach-check, .outreach-pick { min-height: 44px; }
-  .outreach-pick { min-width: 44px; }
+  .outreach button.linklike { padding: 0 0.4rem; min-width: 44px; }
+  /* "12/40 Change": the button keeps its 44px but does not push its line down past the numbers beside it. */
+  .outreach-today .linklike { margin-block: -0.7rem; }
+  .outreach-check, .outreach-pick { min-height: 44px; min-width: 44px; }
   .outreach-check input, .outreach-table input[type="checkbox"] { width: 1.5rem; height: 1.5rem; }
   .outreach-table .outreach-actions button, .outreach-table .outreach-actions .button { padding: 0.45rem 0.9rem; font-size: inherit; }
   .outreach-frame { height: 70vh; }

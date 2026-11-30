@@ -7,7 +7,7 @@ import { contactRef, languagesOf } from './core.js';
 /** rest: [] or [template, language, contact] — `#/outreach/templates/press/de/42` opens that preview. */
 export function templates(app, summary, rest) {
   const { h, put, notice, table, cell, field, select } = app;
-  const { cfg } = app;
+  const { cfg, state } = app;
   const [wantKey, wantLanguage, wantContact] = rest;
   const out = h('div', {}, notice('Loading…'));
 
@@ -23,7 +23,11 @@ export function templates(app, summary, rest) {
     const frame = h('iframe', { sandbox: '', title: 'Email preview', class: 'outreach-frame' });
     const plain = h('pre', { class: 'outreach-plain', hidden: '' });
     const sent = h('span', { role: 'status', class: 'muted' });
-    const ask = () => ({ template: template.value, language: language.value, contactId: contactRef(contact.value) });
+    // A contact's id is a number on most backends. Text is taken only when the list has shown ids that are text, or the address of this page carried one.
+    const textIds = state.textIds || Boolean(wantContact && !/^\d+$/.test(wantContact));
+    const ask = () => {
+      try { return { template: template.value, language: language.value, contactId: contactRef(contact.value, textIds) }; } catch (error) { contact.focus(); throw error; }
+    };
 
     const preview = async () => {
       const p = await app.call(cfg.paths.preview, ask());
@@ -50,7 +54,9 @@ export function templates(app, summary, rest) {
     }) }, 'Send test');
 
     put(out,
-      h('p', { class: 'muted' }, cfg.templatesHint || 'The templates are files in your backend; a change there goes live with its next deploy. The preview is the email a contact would get. To see it exactly as it arrives, send yourself a test: its subject is marked [Test] and its unsubscribe link does nothing.'),
+      h('p', { class: 'muted' }, cfg.templatesHint || 'The templates are files in your backend; a change there goes live with its next deploy.'),
+      // Said whatever templatesHint is: the frame below inherits the admin page's security policy, and a strict one strips an email's styling.
+      h('p', { class: 'muted' }, 'The preview shows the email a contact would get, with their name and links. If it looks unstyled, your site’s security policy is removing the email’s styles here, not from the email. To see it exactly as it arrives, send yourself a test: its subject is marked [Test] and its unsubscribe link does nothing.'),
       h('div', { class: 'outreach-filters' }, field('Template', template), field('Language', language), field('Contact number (empty: a sample contact)', contact),
         previewButton, plainButton),
       h('div', { class: 'outreach-filters' }, field('Send a test to', to), testButton, sent),

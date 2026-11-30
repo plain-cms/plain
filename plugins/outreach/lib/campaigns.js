@@ -7,11 +7,16 @@ import { focusKeeper } from './ui.js';
 
 const sendingNow = (items) => items.some((c) => c.status === 'sending');
 
-/** What the admin's dialog asks before an action that sends emails or drops them. Pause asks nothing. */
+/**
+ * What the admin's dialog asks before an action that sends emails or drops
+ * them. Pause asks nothing. The dialog's own way out is a button named
+ * "Cancel", so the question about cancelling a campaign avoids that word.
+ */
 const ASK = {
   start: (c, hours) => [`Start “${c.name}”?`, { label: 'Start', detail: `${num(c.queued)} emails will go out, at most ${num(c.dailyLimit)} a day${hours ? ` (${hours})` : ''}.` }],
   resume: (c) => [`Resume “${c.name}”?`, { label: 'Resume', detail: `Its ${num(c.queued)} queued emails go out again, at most ${num(c.dailyLimit)} a day. What has bounced or complained so far counts as seen: it will not pause again for the same reports.` }],
-  cancel: (c) => [`Cancel “${c.name}”?`, { danger: true, label: 'Yes, cancel it', detail: `Its ${num(c.queued)} queued emails will never be sent. This cannot be undone.` }],
+  cancel: (c) => [`Drop the rest of “${c.name}”?`, { danger: true, label: c.queued ? `Drop ${num(c.queued)} ${c.queued === 1 ? 'email' : 'emails'}` : 'Close the campaign',
+    detail: `Its ${num(c.queued)} queued emails will never be sent, and the campaign is closed as cancelled. This cannot be undone.` }],
 };
 const DONE = { start: 'Started', resume: 'Resumed', pause: 'Paused', cancel: 'Cancelled' };
 /** Where the focus goes once the row is drawn again: the button that took the place of the one pressed. */
@@ -35,14 +40,33 @@ export async function campaignAction(app, c, what) {
 export const focusAfter = (c, what) => [`campaign:${c.id}:${AFTER[what]}`, `campaign:${c.id}:name`];
 
 /**
+ * What a campaign did by itself since its figures were last read, said in a
+ * toast: the tables that redraw every 30 seconds are silent to a screen
+ * reader, and a campaign that paused itself is the one thing worth hearing.
+ */
+export function sayChanges(app, before, after) {
+  for (const c of after) {
+    const was = before.find((x) => x.id === c.id);
+    if (was?.status !== 'sending' || c.status === 'sending') continue;
+    if (c.status === 'paused') app.toast(`“${c.name}” was paused: ${c.pausedReason || 'no reason was recorded.'}`, 'error');
+    else if (c.status === 'done') app.toast(`“${c.name}” has sent everything.`, 'success');
+    else app.toast(`“${c.name}” is now ${c.status}.`);
+  }
+}
+
+/**
  * One row per campaign, with only the buttons its status allows:
- * draft → Start, Cancel; sending → Pause, Cancel; paused → Resume, Cancel;
- * done and cancelled → none. `keeper` is the region's focusKeeper.
+ * draft → Start, Cancel campaign; sending → Pause, Cancel campaign;
+ * paused → Resume, Cancel campaign; done and cancelled → none.
+ * `keeper` is the region's focusKeeper. What the backend said when it refused
+ * an action (a 409 on Start) is shown in the line under that campaign's row and
+ * kept in app.refused, so it is still there after the table is drawn again.
  */
 export function campaignTable(app, items, keeper) {
   const { h, table, drawer, actions, link, field, smallForm } = app;
-  const button = (c, what, label, cls) => keeper.mark(`campaign:${c.id}:${what}`, h('button', { type: 'button', class: cls || null, 'aria-label': `${label} ${c.name}`,
-    onclick: (e) => app.busy(e.target, async () => { if (await campaignAction(app, c, what)) await app.changed(focusAfter(c, what)); }) }, label));
+  const button = (c, d, what, label, cls) => keeper.mark(`campaign:${c.id}:${what}`, h('button', { type: 'button', class: cls || null, 'aria-label': `${label} ${c.name}`,
+    onclick: (e) => app.busy(e.target, async () => { if (await campaignAction(app, c, what)) await app.changed(focusAfter(c, what)); },
+      (text) => { text ? app.refused.set(c.id, text) : app.refused.delete(c.id); d.say(text); }) }, label));
 
   /** "12/40 Change": the daily limit, changed in a fold-out line under the row instead of a prompt(). */
   const today = (c, d) => {
@@ -62,12 +86,13 @@ export function campaignTable(app, items, keeper) {
         } }));
       input.focus();
     });
-    return [`${num(c.sentToday)}/${num(c.dailyLimit)} `, opener];
+    return h('span', { class: 'outreach-today' }, `${num(c.sentToday)}/${num(c.dailyLimit)} `, opener);
   };
 
   return table(['Campaign', 'Status', '#Queued', '#Sent', '#Delivered', '#Bounced', '#Bounce rate', '#Complaints', '#Failed', '#Today', '~Actions'],
     items.map((c) => {
       const d = drawer(keeper);
+      d.say(app.refused.get(c.id));
       const rate = pct(c.bounced, c.sent), level = bounceLevel(rate);
       return { drawer: d, cells: [
         keeper.mark(`campaign:${c.id}:name`, link(href('campaigns', c.id), c.name)),
@@ -75,10 +100,10 @@ export function campaignTable(app, items, keeper) {
         num(c.queued), num(c.sent), num(c.delivered), num(c.bounced),
         h('span', { class: level ? `rate-${level}` : null }, shown(rate)),
         num(c.complained), num(c.failed), today(c, d),
-        actions(c.status === 'draft' ? button(c, 'start', 'Start', 'primary') : null,
-          c.status === 'paused' ? button(c, 'resume', 'Resume', 'primary') : null,
-          c.status === 'sending' ? button(c, 'pause', 'Pause') : null,
-          OPEN.includes(c.status) ? button(c, 'cancel', 'Cancel', 'danger') : null),
+        actions(c.status === 'draft' ? button(c, d, 'start', 'Start', 'primary') : null,
+          c.status === 'paused' ? button(c, d, 'resume', 'Resume', 'primary') : null,
+          c.status === 'sending' ? button(c, d, 'pause', 'Pause') : null,
+          OPEN.includes(c.status) ? button(c, d, 'cancel', 'Cancel campaign', 'danger') : null),
       ] };
     }), 'No campaigns yet. Build one on the Campaigns tab.', 'wide');
 }
@@ -96,7 +121,7 @@ export function campaigns(app, summary, rest) {
   const { cfg, state } = app;
   const keeper = focusKeeper();
   let items = summary.campaigns || [];
-  const listBox = h('div', {});
+  const listBox = h('div', { 'aria-live': 'off' }); // redrawn by the refresh timer: see overview.js
   const paint = (prefer) => keeper.redraw(() => put(listBox, campaignTable(app, items, keeper), refreshNote(app, items)), prefer);
   paint();
 
@@ -124,6 +149,8 @@ export function campaigns(app, summary, rest) {
   const body = (dryRun) => campaignBody({ name: name.value, contactIds: picked, tags: tags.value, excludeTags: excludeTags.value, statuses: statuses.values(),
     templates: templates.values(), priorities: priorities.values(), languages: languages.values(), template: fixed.value, dailyLimit: dailyLimit.value, onePerOutlet: onePerOutlet.checked }, dryRun);
   const result = h('div', { role: 'status' });
+  // What went wrong with either button is said here, under the buttons, where the answer would have been.
+  const refusal = (text) => put(result, text ? notice(text, 'error') : null);
   const check = h('button', { type: 'button', onclick: (e) => app.busy(e.target, async () => {
     const d = await app.call('/outreach/campaigns', body(true));
     const counts = (o, flip) => Object.entries(o || {}).map(([k, v]) => (flip ? `${v} ${k}` : `${k} ${v}`)).join(' · ');
@@ -131,16 +158,16 @@ export function campaigns(app, summary, rest) {
     put(result,
       h('p', {}, h('strong', {}, `${num(d.total)} contacts`), ' would be queued. ', [counts(d.byTemplate), counts(d.byLanguage)].filter(Boolean).join(' — ')),
       Object.keys(d.skipped || {}).length ? h('p', { class: 'muted' }, 'Left out: ', counts(d.skipped, true)) : null,
-      table(['P', cfg.outlet, 'Address', 'Template', 'Language'], sample.map((x) => [x.priority || '', x.outlet || x.name || '', x.email, x.template, x.language]), 'Nobody matches.'),
+      table(['Priority', cfg.outlet, 'Address', 'Template', 'Language'], sample.map((x) => [x.priority || '', x.outlet || x.name || '', x.email, x.template, x.language]), 'Nobody matches.'),
       d.total > sample.length ? h('p', { class: 'muted' }, `The first ${sample.length} in sending order.`) : null);
-  }) }, 'Check who gets it');
+  }, refusal) }, 'Check who gets it');
   const create = h('button', { type: 'button', class: 'primary', onclick: (e) => app.busy(e.target, async () => {
     if (!name.value.trim()) { name.focus(); throw new Error('Give the campaign a name.'); }
     const d = await app.call('/outreach/campaigns', body(false));
     state.selected = null;
     app.toast(`Draft created with ${num(d.queued)} emails. Send yourself a test from Templates, then start it here.`, 'success');
     app.go(href('campaigns', d.id));
-  }) }, 'Create draft');
+  }, refusal) }, 'Create draft');
 
   const form = h('form', { class: 'outreach-form', 'aria-labelledby': 'outreach-new-campaign', onsubmit: (e) => e.preventDefault() },
     field('Name', name),
@@ -159,9 +186,16 @@ export function campaigns(app, summary, rest) {
       arg === 'selected' && !picked ? notice('The selection was lost when the page was loaded again. Tick the contacts on the Contacts tab once more, or choose by tags below.') : null,
       h('p', { class: 'muted' }, 'A campaign queues one email per contact, and a draft sends nothing until you start it. Never queued: addresses on the do-not-contact list, contacts queued in another open campaign, contacts who already got that template.'),
       form, h('p', { class: 'update-actions' }, check, create), result),
+    fromSummary: true,
     sending: () => sendingNow(items),
     idle: () => !keeper.open,
-    refresh: async (prefer) => { items = (await app.call('/outreach/campaigns')).items || []; paint(prefer); },
+    refresh: async (prefer) => {
+      const before = items;
+      items = (await app.call('/outreach/campaigns'))?.items || [];
+      app.summary.campaigns = items; // the summary held for the other tabs stays in step
+      paint(prefer);
+      if (!prefer) sayChanges(app, before, items);
+    },
   };
 }
 
@@ -169,12 +203,15 @@ export function campaigns(app, summary, rest) {
 function campaignDetail(app, id) {
   const { h, put, notice, table, cell, link } = app;
   const keeper = focusKeeper();
-  const out = h('div', {}, notice('Loading…'));
+  const out = h('div', { 'aria-live': 'off' }, notice('Loading…')); // redrawn by the refresh timer: see overview.js
   let campaign = null;
   const back = () => h('p', {}, link(href('campaigns'), '← All campaigns'));
   const load = async (prefer) => {
     const d = await app.call(`/outreach/campaigns/${encodeURIComponent(id)}`);
+    const before = campaign;
     campaign = d.campaign;
+    if (Array.isArray(app.summary.campaigns)) app.summary.campaigns = app.summary.campaigns.map((c) => (c.id === campaign.id ? campaign : c));
+    if (before && !prefer) sayChanges(app, [before], [campaign]);
     keeper.redraw(() => put(out, back(), h('h2', {}, campaign.name),
       campaignTable(app, [campaign], keeper), refreshNote(app, [campaign]),
       h('h3', {}, 'Messages'),

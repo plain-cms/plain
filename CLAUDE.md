@@ -401,6 +401,10 @@ deep links (`#/outreach/campaigns/42`), its module split over `admin.files`
 all styling in `admin.css` under one class prefix, `ctx.toast`/`ctx.confirm`
 instead of the browser's dialogs, state that must outlive a re-open in module
 scope, and a refresh loop that ends itself once its element has left the page.
+A tab or a link inside the screen is followed in place (`history.pushState`,
+which fires no `hashchange`, so the admin does not open the screen again and
+the tab is drawn from the data already held); a pasted address, a reload, Back
+and Forward still arrive through `ctx.path`.
 It needs a backend that speaks the contract in `plugins/outreach/README.md`
 (`plain-cms/backend` does not); everything a site would change is an option.
 The folder name is engine-owned: a site-local `plugins/outreach/` is replaced
