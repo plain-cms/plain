@@ -412,8 +412,9 @@ a large screen can be split into sibling ES modules. Import them statically with
 a relative path — `import { tabs } from './tabs.js';` — and the build stamps
 that import (`./tabs.js?v=…`) exactly as it stamps the admin's own, so a deploy
 refreshes the siblings together with the module. A declared file that doesn't
-exist fails the build. Like `admin.js`, none of these is ever loaded by the
-published site.
+exist fails the build, and so does an entry that names a folder: list each file
+(`"lib/table.js"`, not `"lib"`). Like `admin.js`, none of these is ever loaded
+by the published site.
 
 Because an admin screen runs in the admin's origin, registry entries for such a
 plugin must declare `"runsAt": "admin"` (see the registry note above) — it is

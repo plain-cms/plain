@@ -117,6 +117,19 @@ test('a declared admin stylesheet or extra file that does not exist fails the bu
   assert.throws(() => clientAssets([withFile]), /declares admin file "tabs\.js" but the file doesn't exist/);
 });
 
+// "Subfolders are allowed" invites `"files": ["lib"]`. A folder passed the old
+// existence check and the build then died copying it, with Node's own error
+// (ENOTSUP or EISDIR on copyfile) instead of one that names the plugin and the fix.
+test('an admin file entry that names a folder fails the build with the fix, not a raw copy error', () => {
+  const dir = pluginDir({ 'admin.js': 'export default {}' });
+  fs.mkdirSync(path.join(dir, 'lib'));
+  fs.writeFileSync(path.join(dir, 'lib', 'table.js'), 'export const table = []');
+  const plugin = (admin) => ({ name: 'ops', dir, options: {}, manifest: { admin: { js: 'admin.js', ...admin } } });
+  assert.throws(() => clientAssets([plugin({ files: ['lib'] })]), /plugins\/ops\/plugin\.json.*declares admin file "lib" but that is a folder — list each file in it/s);
+  assert.throws(() => clientAssets([plugin({ css: 'lib' })]), /declares admin css "lib" but that is a folder/);
+  assert.deepEqual(clientAssets([plugin({ files: ['lib/table.js'] })]).copies.map((c) => c.to), ['plugins/ops/admin.js', 'plugins/ops/lib/table.js']);
+});
+
 test('the shipped feedback and sales-analytics plugins declare their screens', () => {
   const read = (n) => JSON.parse(fs.readFileSync(new URL(`../plugins/${n}/plugin.json`, import.meta.url), 'utf8'));
   assert.deepEqual(read('feedback').admin.screens, [{ id: 'feedback', label: 'Feedback' }]);
