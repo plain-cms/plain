@@ -37,8 +37,9 @@ test('renderPage hooks chain, each receiving the previous HTML', async () => {
 test('clientAssets builds injection HTML in config order and exposes options', async () => {
   const plugins = await loadPlugins(fixtureRoot, { plugins: ['stamp'] });
   const { copies, head, body } = clientAssets(plugins);
-  // The admin module is copied the same way but injected nowhere — the admin imports it on demand.
-  assert.deepEqual(copies.map((c) => c.to), ['plugins/stamp/client.js', 'plugins/stamp/client.css', 'plugins/stamp/admin.js']);
+  // The admin module, its stylesheet and its sibling module are copied the same way but injected nowhere — the admin loads them on demand.
+  assert.deepEqual(copies.map((c) => c.to), ['plugins/stamp/client.js', 'plugins/stamp/client.css', 'plugins/stamp/admin.js', 'plugins/stamp/admin.css', 'plugins/stamp/admin-label.js']);
+  assert.doesNotMatch(head + body, /admin/);
   assert.match(head, /<link rel="stylesheet" href="\/plugins\/stamp\/client.css">/);
   assert.match(head, /"note":"default-note"/); // options JSON for client code
   assert.match(body, /<script type="module" src="\/plugins\/stamp\/client.js"><\/script>/);

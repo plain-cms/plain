@@ -241,7 +241,8 @@ plugins/my-plugin/
 ├── index.js        # build-time hooks (optional)
 ├── client.js       # browser module, auto-injected into every page (optional)
 ├── client.css      # stylesheet, auto-injected into every page (optional)
-└── admin.js        # admin screens this plugin contributes (optional)
+├── admin.js        # admin screens this plugin contributes (optional)
+└── admin.css       # stylesheet for those screens (optional)
 ```
 
 `plugin.json`:
@@ -253,7 +254,7 @@ plugins/my-plugin/
   "description": "One sentence.",
   "hooks": ["transformContent"],
   "client": { "js": "client.js", "css": "client.css" },
-  "admin": { "js": "admin.js", "screens": [{ "id": "ops", "label": "Operations" }] },
+  "admin": { "js": "admin.js", "css": "admin.css", "screens": [{ "id": "ops", "label": "Operations" }] },
   "options": { "someOption": "default value" }
 }
 ```
@@ -343,6 +344,27 @@ A screen may also return a plain element built with `h` if it needs no backend.
 **never injected into the published site** — the admin imports it on demand when
 its screen is first opened. Two shipped plugins are the reference: `feedback`
 and `sales-analytics`.
+
+**A stylesheet for the screen.** `"admin": { "css": "admin.css" }` publishes the
+file beside the module (`/plugins/<name>/admin.css`, cache-stamped like it). The
+admin adds one `<link rel="stylesheet">` for it the first time a screen of that
+plugin opens and never removes it, so start every selector with a class of your
+own (`.ops-table`, not `table`): the sheet stays in effect on the admin's other
+screens until the page is reloaded. Use the admin's own classes and custom
+properties (`admin/admin.css`: `.card`, `.muted`, `.data-table`, `var(--border)`,
+`var(--danger)` …) before writing new rules. Don't style with `style` attributes
+or an injected `<style>` element: a site that sends a strict
+Content-Security-Policy for `/admin/` (`style-src 'self'`) refuses both.
+
+**A screen in several files.** Only declared files are published — nothing else
+in the plugin folder reaches the site. `"admin": { "files": ["tabs.js", "table.js"] }`
+publishes more files beside the module (subfolders allowed: `"lib/table.js"`), so
+a large screen can be split into sibling ES modules. Import them statically with
+a relative path — `import { tabs } from './tabs.js';` — and the build stamps
+that import (`./tabs.js?v=…`) exactly as it stamps the admin's own, so a deploy
+refreshes the siblings together with the module. A declared file that doesn't
+exist fails the build. Like `admin.js`, none of these is ever loaded by the
+published site.
 
 Because an admin screen runs in the admin's origin, registry entries for such a
 plugin must declare `"runsAt": "admin"` (see the registry note above) — it is

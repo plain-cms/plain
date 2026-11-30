@@ -425,6 +425,7 @@ const routes = {
  * directly. `dataScreen` uses it on the plugin's behalf.
  */
 async function pluginScreen(entry) {
+  if (entry.css && !document.head.querySelector(`link[href="${entry.css}"]`)) document.head.append(h('link', { rel: 'stylesheet', href: entry.css }));
   const module = await import(entry.module);
   const screen = module.default?.screens?.[entry.id];
   if (typeof screen !== 'function') {

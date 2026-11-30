@@ -74,4 +74,23 @@ test('a screen receives its plugin’s resolved options: manifest defaults under
   assert.ok(all(app).some((el) => el.tag === 'a' && el.attrs.href === '#/stamp' && el.attrs.class === 'current'), 'its sidebar link is current');
 });
 
+test('the plugin’s stylesheet is linked once, with the build’s stamp, however often its screen opens', async () => {
+  const [entry] = published.adminScreens;
+  assert.equal(entry.css, `/plugins/stamp/admin.css${stamp}`, 'stamped like the module, so a deploy refreshes it');
+  assert.equal(entry.module, `/plugins/stamp/admin.js${stamp}`);
+  assert.ok(fs.existsSync(path.join(dist, 'plugins', 'stamp', 'admin.css')));
+
+  await open('#/stamp');
+  await open('#/stamp');
+  const links = all(head).filter((el) => el.tag === 'link');
+  assert.deepEqual(links.map((el) => el.attrs), [{ rel: 'stylesheet', href: entry.css }]);
+});
+
+test('a screen can import a sibling module published through admin.files, stamped like every admin import', async () => {
+  const module = fs.readFileSync(path.join(dist, 'plugins', 'stamp', 'admin.js'), 'utf8');
+  assert.ok(module.includes(`from './admin-label.js${stamp}'`), 'the relative import carries the stamp, so the sibling is refreshed with the module');
+  const screen = await open('#/stamp');
+  assert.deepEqual(screen.children, ['stamp'], 'the label came from admin-label.js');
+});
+
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));

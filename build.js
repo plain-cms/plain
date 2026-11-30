@@ -358,7 +358,9 @@ function stampCacheBust(outDir) {
     ? s.replace(/\b(href|src)="([^"]+\.(?:css|js))"/g, `$1="$2?v=${v}"`).replace(/(["'])(\.?\/[^"']*marked\.esm\.js)(["'])/g, `$1$2?v=${v}$3`)
     // Static imports and the one dynamic import (the demo module, loaded on demand).
     : s.replace(/(\b(?:from|import)\s*\(?\s*["'])((?:\.\.?\/)[^"']+\.js)(["'])/g, `$1$2?v=${v}$3`);
-  for (const p of files) if (p.endsWith('.html') || (p.includes(`${path.sep}admin${path.sep}`) && p.endsWith('.js'))) fs.writeFileSync(p, bust(fs.readFileSync(p, 'utf8'), p));
+  // Modules that import their siblings by relative URL: the admin's own, and what plugins publish (§9: an admin screen split over "files").
+  const modules = (p) => p.endsWith('.js') && (p.includes(`${path.sep}admin${path.sep}`) || p.startsWith(path.join(outDir, 'plugins') + path.sep));
+  for (const p of files) if (p.endsWith('.html') || modules(p)) fs.writeFileSync(p, bust(fs.readFileSync(p, 'utf8'), p));
 
   // A plugin's admin module (§9) is the one script URL that reaches a browser
   // from JSON rather than from HTML: the admin imports it on demand, by the URL
@@ -369,7 +371,7 @@ function stampCacheBust(outDir) {
   if (fs.existsSync(siteApi)) {
     const site = JSON.parse(fs.readFileSync(siteApi, 'utf8'));
     if (site.adminScreens?.length) {
-      for (const screen of site.adminScreens) screen.module = `${screen.module}?v=${v}`;
+      for (const screen of site.adminScreens) for (const key of ['module', 'css']) if (screen[key]) screen[key] = `${screen[key]}?v=${v}`;
       fs.writeFileSync(siteApi, JSON.stringify(site, null, 2) + '\n');
     }
   }

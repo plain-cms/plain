@@ -86,6 +86,37 @@ test('a declared admin file that does not exist fails the build', () => {
   assert.throws(() => clientAssets([plugin]), /declares admin js "admin\.js" but the file doesn't exist/);
 });
 
+// --- a stylesheet and sibling modules for a screen ---------------------------
+// "admin": { "js", "css", "files": [...] }. Without the css slot a screen
+// styled itself with inline styles (refused under a strict admin CSP) or a file
+// smuggled through static/; without "files" a screen was one module however
+// large, because nothing else in the plugin folder is published.
+
+test('a declared admin stylesheet is listed with each of the plugin’s screens', () => {
+  const plugin = { name: 'ops', dir: '/nowhere', options: {},
+    manifest: { admin: { js: 'admin.js', css: 'admin.css', screens: [{ id: 'ops', label: 'Operations' }, { id: 'ops-log', label: 'Log' }] } } };
+  assert.deepEqual(adminScreens([plugin]).map((s) => s.css), ['/plugins/ops/admin.css', '/plugins/ops/admin.css']);
+  assert.ok(!('css' in adminScreens([withAdmin('/nowhere')])[0]), 'no css declared, no css key');
+});
+
+test('the admin stylesheet and extra module files are published beside the module, and injected nowhere', () => {
+  const dir = pluginDir({ 'admin.js': 'export default {}', 'admin.css': '.ops{}', 'tabs.js': 'export const tabs = []', 'client.js': '// site' });
+  const plugin = { name: 'ops', dir, options: {},
+    manifest: { admin: { js: 'admin.js', css: 'admin.css', files: ['tabs.js'] }, client: { js: 'client.js' } } };
+
+  const { copies, head, body } = clientAssets([plugin]);
+  assert.deepEqual(copies.map((c) => c.to), ['plugins/ops/client.js', 'plugins/ops/admin.js', 'plugins/ops/admin.css', 'plugins/ops/tabs.js']);
+  assert.doesNotMatch(head + body, /admin\.css|tabs\.js/, 'a visitor to the published site loads neither');
+});
+
+test('a declared admin stylesheet or extra file that does not exist fails the build', () => {
+  const dir = pluginDir({ 'admin.js': 'export default {}' });
+  const withCss = { name: 'ops', dir, options: {}, manifest: { admin: { js: 'admin.js', css: 'admin.css' } } };
+  const withFile = { name: 'ops', dir, options: {}, manifest: { admin: { js: 'admin.js', files: ['tabs.js'] } } };
+  assert.throws(() => clientAssets([withCss]), /plugins\/ops\/plugin\.json.*declares admin css "admin\.css" but the file doesn't exist/s);
+  assert.throws(() => clientAssets([withFile]), /declares admin file "tabs\.js" but the file doesn't exist/);
+});
+
 test('the shipped feedback and sales-analytics plugins declare their screens', () => {
   const read = (n) => JSON.parse(fs.readFileSync(new URL(`../plugins/${n}/plugin.json`, import.meta.url), 'utf8'));
   assert.deepEqual(read('feedback').admin.screens, [{ id: 'feedback', label: 'Feedback' }]);
