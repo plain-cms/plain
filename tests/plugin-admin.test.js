@@ -194,6 +194,27 @@ test('apiFetch turns a refused request into a readable error', async () => {
   await assert.rejects(() => apiFetch({ services: { backend: 'https://b.test' } }, '/x'), /refused that request/);
 });
 
+// site.backendSession (tests/admin-site-session.test.js) puts the site's own
+// session token between the two. A site that does not name a key gets none of
+// it: whatever else its pages keep in localStorage is never read, let alone sent.
+test('without site.backendSession the credential is the pasted token or the GitHub sign-in, as before', async () => {
+  const store = { 'plain.token': 'gho_abc', authToken: 'a-site-session', token: 'another' };
+  const read = [];
+  const { apiFetch, dataScreen } = await loadBackendData(store);
+  const getItem = globalThis.localStorage.getItem;
+  globalThis.localStorage.getItem = (key) => { read.push(key); return getItem(key); };
+  const sent = [];
+  globalThis.fetch = async (_url, init) => { sent.push(init.headers.Authorization); return new Response('{}', { status: 200 }); };
+
+  await apiFetch({ site: {}, services: { backend: 'https://b.test' } }, '/x');
+  dataScreen({ site: {}, services: { backend: 'https://b.test' } }, { title: 'T', path: '/x', render: () => null });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  store['plain.backend.token'] = 'static';
+  await apiFetch({ services: { backend: 'https://b.test' } }, '/x');
+  assert.deepEqual(sent, ['Bearer gho_abc', 'Bearer gho_abc', 'Bearer static']);
+  assert.deepEqual([...new Set(read)].sort(), ['plain.backend.token', 'plain.token'], 'only the admin’s own keys were read');
+});
+
 // --- an expired GitHub sign-in ----------------------------------------------
 // A GitHub App's user tokens last about eight hours. When the backend refuses
 // the GitHub sign-in, the admin asks GitHub whether that sign-in still works:

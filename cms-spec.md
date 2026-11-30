@@ -266,7 +266,7 @@ A single-page vanilla app. Design goal: **a smart but non-technical person publi
 
 ### 8.1 Screens
 
-1. **Sign in** — v1: paste a GitHub fine-grained token (one-time; setup guide with screenshots is part of README; the site owner typically does this once on the editor's machine). Stored in `localStorage`. v2: "Sign in with GitHub" via the OAuth Worker.
+1. **Sign in** — v1: paste a GitHub fine-grained token (one-time; setup guide with screenshots is part of README; the site owner typically does this once on the editor's machine). Stored in `localStorage`. v2: "Sign in with GitHub" via the OAuth Worker. A site with accounts of its own can offer them as a way in beside GitHub (§8.8).
 2. **Dashboard** — collections as cards, recent items, site status (last publish time via commits API), "New post" front and center.
 3. **Editor** — schema-driven form (fields from config) + Markdown body with: formatting toolbar (bold, heading, link, image, list — inserts Markdown, no contenteditable rich-text in v1), live side-by-side preview (rendered with the same `marked`, inside an iframe wearing the site's own stylesheets), autosave to `localStorage` every 5s, image upload by drag-drop or paste.
 4. **Media library** — grid of `media/`, upload, copy-path, alt-text prompts.
@@ -381,6 +381,76 @@ buttons — it says the update is the repository maintainer's job. The maintaine
 runs `tools/update.js` inside the folder (README, "Site in a subfolder of a
 repository"); everything in 14.2–14.4 then applies unchanged.
 
+### 8.8 A site with its own accounts (`site.backendSession`)
+
+GitHub is the admin's sign-in because GitHub is where the content is. A plugin
+screen (§9) is another matter: it shows what the site's *backend* holds. On a
+site whose backend has accounts and roles of its own — people sign in on a page
+of the site, and an Admin role decides — a GitHub-only admin gets two things
+wrong: the operators with that role cannot open the screens made for them, and
+the backend has to trust a GitHub token instead of its own roles. One optional
+key in the `site` block makes the site's accounts a way in, with GitHub beside
+it for editing:
+
+```json
+"backendSession": { "storageKey": "authToken", "signInUrl": "/auth?return=/admin/", "signOutUrl": "/auth?signout=1", "label": "Sign in with your site account" }
+```
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `storageKey` | yes | The `localStorage` key the site's own pages keep their session token under. The admin is served from the same origin, so it reads the same key. A value stored as a JSON string loses its quotes; an empty one is no session. Not one of the admin's own `plain.…` keys. |
+| `signInUrl` | yes | The site's sign-in page, as a path on the site. It should bring the person back to `/admin/`, and replace a session that has ended. |
+| `signOutUrl` | no | The site's sign-out, as a path on the site. |
+| `label` | no | Text of the sign-in link. Default: "Sign in with your site account". |
+
+The build refuses, by name, a `signInUrl` or `signOutUrl` that is not a path on
+the site (`https://…`, `//host`, a backslash, a space, no leading `/`): the
+admin links to its own origin only. Nothing rewrites these paths, so a site with
+a `basePath` writes them in full. Only the admin reads the key; the build
+publishes it with the rest of the `site` block in `api/site.json`.
+
+**What opens.** The admin (`admin/js/session.js`) looks at two things: the
+GitHub sign-in it has always had, and whether the site's key holds a token.
+
+| GitHub sign-in | Site session | What opens |
+| --- | --- | --- |
+| no | no | The sign-in screen: the site account first, as a link to `signInUrl`, then GitHub's sign-in as before. |
+| no | yes | The plugin screens only. The sidebar lists them and nothing else: no Dashboard, content, Media, Navigation, Appearance, Plugins, Backend or Settings, and none of those is reachable by address — each writes through GitHub. `#/` goes to the first plugin screen. One line says that editing the site needs the GitHub sign-in, with a button to it. |
+| yes | no | Everything, as on a site without the key; the sidebar also offers the site's sign-in link. |
+| yes | yes | Everything, and the backend is called with the site session. |
+
+**Which credential goes to the backend.** `dataScreen` and `apiFetch` (§9) send
+one `Authorization: Bearer` header: a pasted backend token if there is one, else
+the site session, else the GitHub token. A plugin is handed none of the three.
+
+**Refusals.** The backend's `401` to a site session ends it: the admin stops
+sending that token until the site stores another one. With no GitHub sign-in it
+returns to the sign-in screen and shows the backend's own message (§9) there;
+with one, the screen opens again on the GitHub sign-in and the sidebar shows
+what the backend said, beside the link to sign in again. A `403` ends nothing: a
+`403` with a reason is shown as that reason, to a site account as to anyone.
+
+**Signing out.** Sign out ends the GitHub sign-in, which is the only one the
+admin holds. It does not touch the site's key: a session the site made is the
+site's to end. Once the GitHub sign-in is gone, a configured `signOutUrl` is
+offered as the Sign out link.
+
+**Security.**
+
+- The session token is whatever the site's own pages already keep in
+  `localStorage`. The admin reads it where it lies and attaches it to requests;
+  it never writes, copies, moves or removes it, so there is no second copy to
+  leak and no new place it is stored.
+- It is sent to the services named in `"services"` (§5.1), like the other two
+  credentials, and nowhere else: never to GitHub, never to the AI provider.
+- Hiding a screen is not access control. The backend checks the role behind
+  the token on every request, answers `401` to a session it does not accept and
+  `403` with a reason to a person it knows but will not serve.
+- What is published is a key *name* and two paths. A token never enters the
+  repository, the build or `api/site.json`.
+- A site without the key is untouched: the admin reads no key of the site's,
+  and GitHub is the only way in.
+
 ## 9. Plugin system
 
 **A plugin is a folder. Install = copy the folder + add its name to config. No npm, no registry, no build step.** This makes "write me a plugin that does X" a one-prompt AI task.
@@ -423,7 +493,7 @@ Rules: plugins read options from `site.config.json` under `pluginOptions.<name>`
 
 **Admin screens.** A plugin may also contribute a screen to the admin, declared as `"admin": { "js": "admin.js", "screens": [{ "id": "ops", "label": "Operations" }] }`. This exists because `admin/` is engine-owned and replaced wholesale on upgrade (§14.1): without it, every view over a site's own backend data would have to be merged into core by the upstream author, which does not scale and cannot be done by a site owner at all. The build publishes `admin.js` to `/plugins/<name>/admin.js` and lists the screens in `api/site.json`; the admin builds its sidebar and routes from that list and imports the module when a screen is first opened. The `admin` block may also name a stylesheet (`"css": "admin.css"`) and further module files (`"files": ["tabs.js"]`): both are published beside the module and are never loaded by the published site. The stylesheet is listed with the screens in `api/site.json`, cache-stamped like the module, and linked by the admin once, the first time a screen of that plugin opens — which gives a screen styles without inline `style` attributes, so it works under a strict Content-Security-Policy. The extra files let a large screen be split into sibling ES modules; relative imports in published plugin modules are stamped like the admin's own.
 
-`admin.js` default-exports `{ screens: { <id>: (ctx) => Element } }`. The context carries `h` (the admin's element helper — it sets strings as `textContent`, so backend data is inert), `dataScreen(spec)` (resolve a named service, fetch it with the operator's GitHub sign-in, and get loading, 401 re-prompting, error and refresh handling for free), `apiFetch(path, init)` (the same service for writes — uploads, deletes — returning the raw `Response`; a 401 or 403 is thrown as an error carrying the HTTP `status` and, when the body has one, the backend's own message — JSON `error`, `detail`, `message` or `title`, or short plain text; a bare "Forbidden" or "Unauthorized" does not count — and `dataScreen` shows a 403 that explains itself instead of asking for a token), `toast(message, kind)`, `confirm(message, { danger, label, detail })` (a Promise of true or false) and `askText({ title, … })` (the admin's own message and dialogs, so a screen never needs `alert()`, `confirm()` or `prompt()`), `siteInfo`, `path` (the hash segments after the screen id, decoded — `#/ops/campaigns/42` gives `['campaigns', '42']`; any hash change opens the screen again with the new path, so a screen keeps what the address should remember in the hash and anything else in module scope; only the latest open is shown — what an overtaken, slower open returns or throws is discarded), and the plugin's resolved `options` (manifest defaults overridden by `pluginOptions.<name>`; the build publishes them in `api/site.json` under `pluginOptions` for each plugin that declares a screen, so they are public like a client plugin's options and must never hold a secret). **A plugin is never handed the GitHub token** — `dataScreen` uses it on the plugin's behalf, so an admin plugin cannot exfiltrate the operator's credential simply by being installed. `feedback` and `sales-analytics` ship their own screens this way and are the reference implementations.
+`admin.js` default-exports `{ screens: { <id>: (ctx) => Element } }`. The context carries `h` (the admin's element helper — it sets strings as `textContent`, so backend data is inert), `dataScreen(spec)` (resolve a named service, fetch it with the operator's credential — a pasted backend token, else the site's own session where the site has one (§8.8), else the GitHub sign-in — and get loading, 401 re-prompting, error and refresh handling for free), `apiFetch(path, init)` (the same service for writes — uploads, deletes — returning the raw `Response`; a 401 or 403 is thrown as an error carrying the HTTP `status` and, when the body has one, the backend's own message — JSON `error`, `detail`, `message` or `title`, or short plain text; a bare "Forbidden" or "Unauthorized" does not count — and `dataScreen` shows a 403 that explains itself instead of asking for a token), `toast(message, kind)`, `confirm(message, { danger, label, detail })` (a Promise of true or false) and `askText({ title, … })` (the admin's own message and dialogs, so a screen never needs `alert()`, `confirm()` or `prompt()`), `siteInfo`, `path` (the hash segments after the screen id, decoded — `#/ops/campaigns/42` gives `['campaigns', '42']`; any hash change opens the screen again with the new path, so a screen keeps what the address should remember in the hash and anything else in module scope; only the latest open is shown — what an overtaken, slower open returns or throws is discarded), and the plugin's resolved `options` (manifest defaults overridden by `pluginOptions.<name>`; the build publishes them in `api/site.json` under `pluginOptions` for each plugin that declares a screen, so they are public like a client plugin's options and must never hold a secret). **A plugin is never handed the GitHub token, or the site's session token** — `dataScreen` uses it on the plugin's behalf, so an admin plugin cannot exfiltrate the operator's credential simply by being installed. `feedback` and `sales-analytics` ship their own screens this way and are the reference implementations.
 
 Because such a plugin runs code in the admin's origin rather than a visitor's page, its registry entry declares `runsAt: "admin"` and the Plugins screen flags it more loudly than a `client` plugin.
 
@@ -519,7 +589,7 @@ Shipped in core marked ★ (the original five launch starters, plus ten more bui
 ## 11. Non-functional requirements
 
 - **Performance:** build < 2s / 500 pages; published pages < 50KB HTML+CSS before images; zero render-blocking JS.
-- **Security:** admin token never leaves the browser except to api.github.com; AI key never leaves the browser except to the chosen provider; escape all template output by default; sanitize is unnecessary for own-content Markdown but `marked` must not execute raw HTML from frontmatter fields.
+- **Security:** admin token never leaves the browser except to api.github.com (and, for plugin screens, to the site's own named services); a site's own session token (§8.8) is only read where the site's pages keep it and sent to those services; AI key never leaves the browser except to the chosen provider; escape all template output by default; sanitize is unnecessary for own-content Markdown but `marked` must not execute raw HTML from frontmatter fields.
 - **Privacy:** no analytics, no cookies, no third-party requests in core.
 - **Accessibility:** AA for both the published theme and the admin.
 - **Tests (`node --test`):** frontmatter parser, template engine, slug/URL generation, config validation errors, and golden-file tests (fixture site in `tests/fixtures/` → build → compare `dist/` snapshots). CI runs tests before deploy.

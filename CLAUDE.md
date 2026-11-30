@@ -63,6 +63,22 @@ Field types: `text`, `textarea`, `date`, `boolean`, `image`, `list`, `select` (n
 
 **`site.oauthUrl`** (optional): the deployed OAuth Worker URL (`workers/oauth/`). When set, the admin sign-in screen shows a **"Sign in with GitHub"** button (the paste-a-token form moves under "or use an access token"); writers with repo write access click it, authorize once, and publish — no PAT. Leave it out for token-only sign-in (v1). The admin opens `<oauthUrl>/login` in a popup and accepts the token only from a `postMessage` matching that origin.
 
+**`site.backendSession`** (optional): the site's own accounts as a way into the admin — for a site whose backend has a sign-in and roles of its own, so that the people it calls admins can use the plugin screens without a GitHub account, and the backend can go by its own roles instead of trusting GitHub:
+
+```json
+"backendSession": { "storageKey": "authToken", "signInUrl": "/auth?return=/admin/", "signOutUrl": "/auth?signout=1", "label": "Sign in with your site account" }
+```
+
+`storageKey` (required) is the `localStorage` key the site's own pages already keep their session token under. The admin is served from the same origin, so it reads that key (a value stored as a JSON string loses its quotes) — and only reads: it never writes, copies or removes it. `signInUrl` (required) is the site's sign-in page and `signOutUrl` (optional) its sign-out; `label` (optional) is the text of the sign-in link. Both addresses must be paths on the site itself (`/auth`, never `https://…`, `//host`, a backslash or a space): anything else fails the build, named. With `site.basePath` set, write them in full (`/<base>/auth`); the sign-in page is the one that brings people back (`?return=/admin/`) and that replaces a session that has ended. `storageKey` cannot be one of the admin's own `plain.…` keys. All of it is public (`api/site.json`): a key *name* and two paths, never a token. What it changes, all in `admin/js/session.js` (§8.8):
+
+- **Which credential goes to the backend** (`dataScreen`, `apiFetch`): a pasted backend token, else the site session, else the GitHub sign-in. A plugin is handed none of them.
+- **Sign-in screen:** the site account comes first, as a link to `signInUrl`; GitHub's sign-in stays below it.
+- **A site session and no GitHub sign-in** opens the admin with the plugin screens only. Dashboard, content, Media, Navigation, Appearance, Plugins, Backend and Settings are absent from the sidebar and not reachable by address (each of them writes through GitHub); `#/` goes to the first plugin screen. One line in the sidebar says that editing the site needs the GitHub sign-in, with a button to it. With both sign-ins everything is there and backend calls use the site session; with GitHub alone the sidebar offers the site's sign-in link.
+- **Refusals:** a `401` to the session ends it — the admin stops sending that token until the site stores another, and leaves the key alone. With no GitHub sign-in it goes back to the sign-in screen showing the backend's own message (the rule under `apiFetch` below); with one, the screen opens again on the GitHub sign-in and the sidebar shows what the backend said beside the link to sign in again. A `403` ends nothing: with a reason it is shown, as for any credential.
+- **Sign out** ends the GitHub sign-in only. The site's session is the site's to end: `signOutUrl`, when set, is offered as a Sign out link once the GitHub sign-in is gone.
+
+The admin hiding a screen is not access control: the backend must check the role behind the token on every request, answer `401` to a session it no longer accepts and `403` with a reason to a person it knows but will not serve. A site without the key is unchanged: no key of the site's is read, and GitHub is the only way in.
+
 **`site.repoDir`** (optional, default `""` = the repository root): the folder that holds this site inside its GitHub repository, e.g. `"site"` when the site lives in `site/` of an application repo. Only the admin reads it: `admin/js/github.js` prefixes every contents/tree/commit/history/upload path with it and strips it from what comes back, so the rest of the admin keeps working in site-relative paths (`content/posts/x.md`, `media/2026/01/a.jpg`) and site URLs don't change. Validated and normalized at build time (no leading/trailing `/`, no `..`). Ignored in demo mode. With it set the admin's update banner only *reports* a new version — `update.yml` and `tools/update.js` work on the repository root, so the update is run by hand inside the folder (§8.7).
 
 **`site.buildWorkflow`** (optional, default `"build-deploy.yml"`): the file name in the repository's `.github/workflows/` whose runs the admin's build-status pill follows. Set it when the repo's publish workflow has another name — typical for a `repoDir` site, whose workflow must live at the repository root next to the application's own.
@@ -165,6 +181,7 @@ for published items) and writes through the GitHub contents API — every save
 is a commit; there is no other backend.
 
 - `js/github.js` — GitHub REST calls, token in localStorage (never sent anywhere but api.github.com). Callers pass site-relative paths; `toRepo`/`fromRepo` apply `site.repoDir` at this one boundary (set by `configureSite` at boot)
+- `js/session.js` — `site.backendSession`: the site's own session token (read from the site's `localStorage` key, never written), the site-account link on the sign-in screen, and the sidebar line for whichever sign-in is missing
 - `js/app.js` — router + dashboard, collection lists, navigation editor, settings, sign-in
 - `js/editor.js` — the schema-driven editor: fields come from config (empty optional ones fold into “More fields”), preview renders with `lib/markdown.js` inside an iframe carrying the site's theme + plugin CSS, so it looks like the page it will become
 - `js/media.js` — media library + uploads to `media/YYYY/MM/` (≤5 MB, resize offer over 1 MB)
@@ -322,9 +339,11 @@ The screen id becomes the route (`#/ops`) and the sidebar link. The context is:
 - `h(tag, attrs, ...children)` — the same element helper the admin uses. It sets
   strings as `textContent`, so backend data is inert in the DOM; no escaping needed.
 - `dataScreen(spec)` — resolves a named service, fetches with the operator's
-  GitHub sign-in (falling back to a pasted backend token), and handles loading,
+  credential — a pasted backend token, else the site's own session
+  (`site.backendSession`), else the GitHub sign-in — and handles loading,
   401 re-prompting, errors and a Refresh button. **A plugin never receives the
-  GitHub token itself** — `dataScreen` uses it on the plugin's behalf.
+  GitHub token or the site session itself** — `dataScreen` uses it on the
+  plugin's behalf.
   A 401, or a 403 that explains nothing (no body, or just the word
   "Forbidden"), shows the backend-token form with your `hint`. A 403 whose body
   says why (the rule under `apiFetch`) shows those words instead, with Refresh
@@ -345,7 +364,8 @@ The screen id becomes the route (`#/ops`) and the sidebar link. The context is:
   general sentence otherwise. The word "Forbidden" or "Unauthorized" by itself
   (any case) is not an explanation: it is skipped. (When the cause is an
   expired GitHub sign-in, the admin goes back to its sign-in screen and the
-  message says so.) Every other status, 404 and 500 included, comes back as the
+  message says so. A 401 to a site session ends that session the same way:
+  `site.backendSession` above.) Every other status, 404 and 500 included, comes back as the
   `Response` for the screen to handle: check `response.ok`.
 - `toast(message, kind)` — a short message at the bottom of the screen that
   goes away by itself. `kind` is `'info'` (default), `'success'` or `'error'`
