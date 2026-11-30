@@ -424,7 +424,7 @@ const routes = {
  * depends on where the admin's files live, and never receives the GitHub token
  * directly. `dataScreen` uses it on the plugin's behalf.
  */
-async function pluginScreen(entry) {
+async function pluginScreen(entry, path) {
   if (entry.css && !document.head.querySelector(`link[href="${entry.css}"]`)) document.head.append(h('link', { rel: 'stylesheet', href: entry.css }));
   const module = await import(entry.module);
   const screen = module.default?.screens?.[entry.id];
@@ -434,6 +434,7 @@ async function pluginScreen(entry) {
   return shell(entry.id, await screen({
     h,
     siteInfo,
+    path, // #/<id>/a/b → ['a', 'b']: the screen's own sub-route; it is opened afresh on every change
     dataScreen: (spec) => dataScreen(siteInfo, spec),
     apiFetch: (path, init) => apiFetch(siteInfo, path, init),
     options: (siteInfo?.pluginOptions || {})[entry.plugin] || {},
@@ -448,7 +449,7 @@ async function route() {
   if (!screen && !plugin) { location.hash = '#/'; return; }
   show(h('p', { class: 'loading' }, 'Loading…'));
   try {
-    show(plugin ? await pluginScreen(plugin) : await screen(...rest));
+    show(plugin ? await pluginScreen(plugin, rest.filter(Boolean)) : await screen(...rest));
   } catch (error) {
     show(shell('', h('div', { class: 'error-screen' },
       h('h1', {}, 'Something went wrong'),

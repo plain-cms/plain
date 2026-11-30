@@ -331,6 +331,8 @@ The screen id becomes the route (`#/ops`) and the sidebar link. The context is:
   readable error on 401/403; the plugin still never sees the token.
   `Content-Type` is left alone so a `FormData` body keeps its boundary.
 - `siteInfo` — the parsed `api/site.json`.
+- `path` — the rest of the route as an array: `#/ops/campaigns/42` gives
+  `['campaigns', '42']`, `#/ops` gives `[]` (see Sub-routes below).
 - `options` — the plugin's resolved options: the manifest's `options` overridden
   by `pluginOptions.<name>` in `site.config.json`, the same object the build
   hooks receive. The admin reads them from `api/site.json` (`pluginOptions`,
@@ -339,6 +341,20 @@ The screen id becomes the route (`#/ops`) and the sidebar link. The context is:
   secret. A secret belongs in the backend the screen talks to.
 
 A screen may also return a plain element built with `h` if it needs no backend.
+
+**Sub-routes.** Everything after the screen id in the hash reaches the screen as
+`path`, so a tab, or one record, can have a link of its own. Each segment is
+URI-decoded and empty segments are dropped (`#/ops/` is `[]`); build links one
+segment at a time: ``h('a', { href: `#/ops/campaigns/${encodeURIComponent(id)}` }, name)``.
+There is no query string — use segments. The admin does not keep a screen alive
+between routes: **every change of the hash, including one inside your screen,
+opens the screen again** — your function is called with the new `path`, and the
+element it returns replaces the old one. So what the address should remember
+(the tab, the open record) goes in the hash, and anything else worth keeping
+across those re-opens (a list already fetched, a filter) goes in a variable at
+the top of `admin.js`: the module is imported once per page load, so its scope
+survives when the element does not. Unsaved form input is lost on navigation,
+as everywhere in the admin.
 
 `admin.js` is published to `/plugins/<name>/admin.js` like a client asset but is
 **never injected into the published site** — the admin imports it on demand when

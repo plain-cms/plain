@@ -93,4 +93,24 @@ test('a screen can import a sibling module published through admin.files, stampe
   assert.deepEqual(screen.children, ['stamp'], 'the label came from admin-label.js');
 });
 
+// --- sub-routes ---------------------------------------------------------------
+// #/<id>/<rest…> reaches the screen as ctx.path. The admin does not keep a
+// screen alive across hash changes: each one opens the screen again with the
+// new path. Module scope is what survives (the module is imported once).
+
+test('the rest of the hash reaches the screen as path: decoded segments, [] when there are none', async () => {
+  assert.equal((await open('#/stamp')).attrs['data-path'], '[]');
+  assert.equal((await open('#/stamp/campaigns/42')).attrs['data-path'], '["campaigns","42"]');
+  assert.equal((await open('#/stamp/tag/caf%C3%A9%20%2F%20bar')).attrs['data-path'], '["tag","café / bar"]', 'each segment is decoded, so an encoded slash stays inside its segment');
+  assert.equal((await open('#/stamp/')).attrs['data-path'], '[]', 'a trailing slash adds no empty segment');
+  assert.ok(all(app).some((el) => el.tag === 'a' && el.attrs.href === '#/stamp' && el.attrs.class === 'current'), 'the sidebar link stays current on a sub-route');
+});
+
+test('a hash change inside a screen opens it again: a new element, the same module', async () => {
+  const first = await open('#/stamp/a');
+  const second = await open('#/stamp/b');
+  assert.notEqual(first, second, 'the screen function ran again and returned a new element');
+  assert.equal(Number(second.attrs['data-opened']), Number(first.attrs['data-opened']) + 1, 'module-level state carried over');
+});
+
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));

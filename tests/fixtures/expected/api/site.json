@@ -100,8 +100,8 @@
   "adminScreens": [
     {
       "plugin": "stamp",
-      "module": "/plugins/stamp/admin.js?v=0d856478",
-      "css": "/plugins/stamp/admin.css?v=0d856478",
+      "module": "/plugins/stamp/admin.js?v=2d79bcea",
+      "css": "/plugins/stamp/admin.css?v=2d79bcea",
       "id": "stamp",
       "label": "Stamp"
     }
