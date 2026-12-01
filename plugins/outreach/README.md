@@ -98,12 +98,12 @@ JSON — a list, or `{ "contacts": [...] }` — is sent as it is.
 
 ## Who may use it
 
-The plugin never sees a credential. The admin adds `Authorization: Bearer <token>` to every request: the owner's GitHub sign-in, or the backend's own admin token when the owner pasted one under **Change token**. Your backend decides what that is worth. The two reference backends accept:
+The plugin never sees a credential. The admin adds `Authorization: Bearer <token>` to every request: the owner's GitHub sign-in, or the backend's own admin token when the owner pasted one under **Change token**. On a site that sets `site.backendSession`, the person's session with the site itself comes before the GitHub sign-in (`cms-spec.md` §8.8), so a backend with accounts and roles of its own can go by those. Your backend decides what each is worth. The two reference backends accept:
 
 - a GitHub token with push access to the site's repository (they ask GitHub `GET /repos/<owner>/<repo>` with it and cache the answer for a minute), or
 - a static admin token from the backend's configuration.
 
-Answer `401` to a credential you do not accept, with or without a body: the admin then shows its token form (or goes back to sign-in when the GitHub sign-in has expired) and the screen is not drawn. To someone you recognise but do not allow, answer `403` with the reason (`{ "error": "Only the site owner can see this." }`): the admin shows those words instead of asking for a token. A `403` without a reason gets the token form like a `401`. Everything under `/outreach/` is owner-only; the screen makes no public request.
+Answer `401` to a credential you do not accept, with or without a body: the admin then shows its token form (or goes back to sign-in when the GitHub sign-in has expired, or when the credential was a site session) and the screen is not drawn. To someone you recognise but do not allow, answer `403` with the reason (`{ "error": "Only the site owner can see this." }`): the admin shows those words instead of asking for a token. A `403` without a reason gets the token form like a `401`. Everything under `/outreach/` is owner-only; the screen makes no public request.
 
 The backend must allow the site's origin in CORS, with the methods `GET` and `POST` and the headers `Authorization` and `Content-Type`.
 

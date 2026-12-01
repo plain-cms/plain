@@ -286,6 +286,31 @@ test('a screen still loading when the address changes again never replaces the n
   assert.match(text(await until(() => byClass(app, 'error-screen'))), /campaign 8 could not be loaded/);
 });
 
+// site.backendSession (tests/admin-site-session.test.js) lets a site's own
+// accounts in. This fixture does not have the key, so nothing of it may show:
+// a session token of the site's lying in localStorage opens nothing, the
+// sign-in screen is GitHub's alone, and the sidebar is the one it always was.
+test('a site without site.backendSession: GitHub is the only way in and the sidebar is unchanged', async (t) => {
+  assert.ok(!('backendSession' in published.site));
+  const token = store['plain.token'];
+  t.after(() => { delete store.authToken; store['plain.token'] = token; });
+  store.authToken = 'a-site-session';
+
+  await open('#/stamp');
+  const hrefs = all(byClass(app, 'sidebar')).filter((el) => el.tag === 'a').map((el) => el.attrs.href);
+  assert.deepEqual(hrefs, ['#/', '#/', '#/collection/pages', '#/collection/posts', '#/collection/features', '#/media', '#/navigation', '#/appearance', '#/plugins', '#/backend',
+    '#/stamp', '#/ops', '#/ops-log', '#/settings', 'https://fixture.test']);
+  assert.ok(!byClass(app, 'session-note'));
+  assert.equal(text(byClass(app, 'linklike signout')), 'Sign out (o/r)');
+
+  delete store['plain.token'];
+  go('#/stamp');
+  const signin = byClass(app, 'signin');
+  assert.ok(signin, 'no GitHub sign-in: the sign-in screen, whatever the site keeps in localStorage');
+  assert.deepEqual(all(signin).filter((el) => el.tag === 'a' || el.tag === 'input').map((el) => el.attrs.type), ['text', 'password', 'text'], 'the GitHub form and no link');
+  assert.doesNotMatch(text(signin), /site account/);
+});
+
 // A site built by an engine before 1.26 has neither `pluginOptions` nor a `css`
 // on its screens in api/site.json, and its admin may be newer than its last
 // build. The admin reads both on every open, from the object it also hands the

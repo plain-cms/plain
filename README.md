@@ -84,7 +84,17 @@ That's it, and you're publishing. The token is stored only in that browser and i
 
 If pasting tokens is awkward (a team, or a client), deploy the optional ~60-line [OAuth Worker](workers/oauth/README.md). It runs free on Cloudflare, backed by a free GitHub App, and you own both parts. Then add `"oauthUrl": "https://<your-worker>.workers.dev"` to the `site` block of `site.config.json` and rebuild. The sign-in screen gains a **Sign in with GitHub** button, and the token form moves under "or use an access token". Each writer clicks once, approves on GitHub, and gets a token scoped to just that repository's contents.
 
-A plain-language walkthrough of both options, including the GitHub App screens and the one-Worker-per-site gotcha: **[Signing in to Plain: a pasted token, or one click with GitHub](https://victorantos.com/posts/two-ways-to-sign-in-to-your-plain-admin/)**.
+### Option C — your site's own accounts (a site with its own backend)
+
+If your site has a backend with its own sign-in and roles, the people it calls admins can open the admin's plugin screens (the ones that show your backend's data) without a GitHub account. Tell the admin where your pages keep the session token and where people sign in:
+
+```json
+"site": { "backendSession": { "storageKey": "authToken", "signInUrl": "/auth?return=/admin/" } }
+```
+
+The sign-in screen then leads with **Sign in with your site account**. Someone signed in that way sees the plugin screens and nothing else; editing pages still needs one of the GitHub sign-ins above, and one person can have both. The admin only reads your token where your pages already keep it, and sends it to your backend, which decides what the account may do. Details: [`cms-spec.md` §8.8](cms-spec.md).
+
+A plain-language walkthrough of options A and B, including the GitHub App screens and the one-Worker-per-site gotcha: **[Signing in to Plain: a pasted token, or one click with GitHub](https://victorantos.com/posts/two-ways-to-sign-in-to-your-plain-admin/)**.
 
 ### Site in a subfolder of a repository
 
