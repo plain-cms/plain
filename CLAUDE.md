@@ -179,7 +179,7 @@ Commit messages it writes: `post: publish "Title"`, `page: edit "About"`,
 
 ## The static API (`dist/api/`)
 
-- `api/site.json` — `{site, collections, plugins, services, navigation}` (the machine-readable content model)
+- `api/site.json` — `{site, collections, plugins, services, adminScreens, pluginOptions, navigation}` (the machine-readable content model; `adminScreens` and `pluginOptions` are what plugins contribute to the admin — see Plugins → Admin screens)
 - `api/<collection>/index.json` — `{items: [...]}`, sorted like the site
 - `api/<collection>/<slug>.json` — one item: frontmatter fields + `url`, `slug`, `file`, `body` (Markdown), `content` (HTML). Exception: an item named `index.md` has no per-item file (it would collide with the listing above, which carries every item in full).
 
@@ -241,7 +241,8 @@ plugins/my-plugin/
 ├── index.js        # build-time hooks (optional)
 ├── client.js       # browser module, auto-injected into every page (optional)
 ├── client.css      # stylesheet, auto-injected into every page (optional)
-└── admin.js        # admin screens this plugin contributes (optional)
+├── admin.js        # admin screens this plugin contributes (optional)
+└── admin.css       # stylesheet for those screens (optional)
 ```
 
 `plugin.json`:
@@ -253,7 +254,7 @@ plugins/my-plugin/
   "description": "One sentence.",
   "hooks": ["transformContent"],
   "client": { "js": "client.js", "css": "client.css" },
-  "admin": { "js": "admin.js", "screens": [{ "id": "ops", "label": "Operations" }] },
+  "admin": { "js": "admin.js", "css": "admin.css", "screens": [{ "id": "ops", "label": "Operations" }] },
   "options": { "someOption": "default value" }
 }
 ```
@@ -290,7 +291,7 @@ export default {
 Rules:
 - `site` is `{config, data, collections, renderPage}` — `collections` is filled after `init`.
 - A plugin that throws fails the whole build, with the plugin's name in the error.
-- Client assets publish to `/plugins/<name>/…` and are injected into every page in config order (`css` before `</head>`, `js` as a module before `</body>`). Client code reads its options from the injected JSON: `JSON.parse(document.getElementById('plugin-options').textContent)["my-plugin"]`. The site's named backend endpoints ride along under the reserved `$services` key — resolve a service as `(opts.$services || {})[opts["my-plugin"]?.service || "backend"]`; never hardcode a backend URL in a plugin.
+- Client assets publish to `/plugins/<name>/…` and are injected into every page in config order (`css` before `</head>`, `js` as a module before the page's last `</body>` — so a `</body>` written inside a template's inline script is left alone). Client code reads its options from the injected JSON: `JSON.parse(document.getElementById('plugin-options').textContent)["my-plugin"]`. The site's named backend endpoints ride along under the reserved `$services` key — resolve a service as `(opts.$services || {})[opts["my-plugin"]?.service || "backend"]`; never hardcode a backend URL in a plugin.
 - Client JS must be progressive enhancement — the page must work without it (C5).
 - The build also emits `search-index.json` (`[{url, title, description, tags, text}]`) — plugins may consume it.
 - Study `plugins/search/` (afterBuild + client), `plugins/contact-form/` (renderPage + options), and `plugins/api-form/` (config-declared forms POSTing to a named service, `services` + progressive enhancement) as reference implementations.
@@ -324,20 +325,96 @@ The screen id becomes the route (`#/ops`) and the sidebar link. The context is:
   GitHub sign-in (falling back to a pasted backend token), and handles loading,
   401 re-prompting, errors and a Refresh button. **A plugin never receives the
   GitHub token itself** — `dataScreen` uses it on the plugin's behalf.
+  A 401, or a 403 that explains nothing (no body, or just the word
+  "Forbidden"), shows the backend-token form with your `hint`. A 403 whose body
+  says why (the rule under `apiFetch`) shows those words instead, with Refresh
+  and Change token beside them. So a backend should
+  answer 401 to a credential it does not accept, and 403 with
+  `{ "error": "Only the site owner can see this." }` to a person it recognises
+  but will not serve. Any other failure shows "Couldn’t reach your backend".
 - `apiFetch(path, init)` — call the same service for anything that is not a
   plain read: `apiFetch('/api/admin/cv/', { method: 'POST', body: formData })`
-  returns the raw `Response`. It attaches the operator's credential and throws a
-  readable error on 401/403; the plugin still never sees the token.
-  `Content-Type` is left alone so a `FormData` body keeps its boundary.
+  returns the raw `Response`. It attaches the operator's credential; the plugin
+  still never sees the token. `Content-Type` is left alone so a `FormData` body
+  keeps its boundary — set it yourself for JSON. `init.service` names another
+  service (default `'backend'`). **On a 401 or 403 it throws** instead of
+  returning: `error.status` is the HTTP status, and `error.message` is the
+  backend's own explanation when the body has one — the first of `error`,
+  `detail`, `message`, `title` in a JSON body that is a non-empty string, a
+  bare JSON string, or a plain-text body of at most 200 characters — and a
+  general sentence otherwise. The word "Forbidden" or "Unauthorized" by itself
+  (any case) is not an explanation: it is skipped. (When the cause is an
+  expired GitHub sign-in, the admin goes back to its sign-in screen and the
+  message says so.) Every other status, 404 and 500 included, comes back as the
+  `Response` for the screen to handle: check `response.ok`.
+- `toast(message, kind)` — a short message at the bottom of the screen that
+  goes away by itself. `kind` is `'info'` (default), `'success'` or `'error'`
+  (an error stays twice as long). Returns nothing.
+- `confirm(message, { danger, label, detail })` — the admin's own dialog instead
+  of the browser's; returns a Promise of `true` (the confirming button) or
+  `false` (Cancel, or Escape). `message` is the question, `detail` an optional
+  sentence under it, `label` the confirming button's text (default `'OK'`), and
+  `danger: true` draws that button as destructive:
+  `if (await confirm('Delete this contact?', { danger: true, label: 'Delete' })) …`
+- `askText({ title, message, placeholder, value })` — a one-line text prompt;
+  a Promise of the string (it may be empty), or `null` when cancelled.
+  Use these three instead of `alert()`, `confirm()` and `prompt()`.
 - `siteInfo` — the parsed `api/site.json`.
-- `options` — the plugin's resolved options.
+- `path` — the rest of the route as an array: `#/ops/campaigns/42` gives
+  `['campaigns', '42']`, `#/ops` gives `[]` (see Sub-routes below).
+- `options` — the plugin's resolved options: the manifest's `options` overridden
+  by `pluginOptions.<name>` in `site.config.json`, the same object the build
+  hooks receive. The admin reads them from `api/site.json` (`pluginOptions`,
+  listing only the plugins that declare a screen), so **they are public**, like
+  a client plugin's options: a service name, a label, a page size — never a
+  secret. A secret belongs in the backend the screen talks to.
 
 A screen may also return a plain element built with `h` if it needs no backend.
+
+**Sub-routes.** Everything after the screen id in the hash reaches the screen as
+`path`, so a tab, or one record, can have a link of its own. Each segment is
+URI-decoded and empty segments are dropped (`#/ops/` is `[]`); build links one
+segment at a time: ``h('a', { href: `#/ops/campaigns/${encodeURIComponent(id)}` }, name)``.
+There is no query string — use segments. The admin does not keep a screen alive
+between routes: **every change of the hash, including one inside your screen,
+opens the screen again** — your function is called with the new `path`, and the
+element it returns replaces the old one. So what the address should remember
+(the tab, the open record) goes in the hash, and anything else worth keeping
+across those re-opens (a list already fetched, a filter) goes in a variable at
+the top of `admin.js`: the module is imported once per page load, so its scope
+survives when the element does not. Unsaved form input is lost on navigation,
+as everywhere in the admin. Only the latest open is shown: if the address
+changes again while your function is still waiting (for its backend, say), the
+element it then returns — or the error it throws — is discarded, so a slow
+record never lands on top of the one opened after it. Your function still runs
+to its end, so don't start something in it that must not happen twice.
 
 `admin.js` is published to `/plugins/<name>/admin.js` like a client asset but is
 **never injected into the published site** — the admin imports it on demand when
 its screen is first opened. Two shipped plugins are the reference: `feedback`
 and `sales-analytics`.
+
+**A stylesheet for the screen.** `"admin": { "css": "admin.css" }` publishes the
+file beside the module (`/plugins/<name>/admin.css`, cache-stamped like it). The
+admin adds one `<link rel="stylesheet">` for it the first time a screen of that
+plugin opens and never removes it, so start every selector with a class of your
+own (`.ops-table`, not `table`): the sheet stays in effect on the admin's other
+screens until the page is reloaded. Use the admin's own classes and custom
+properties (`admin/admin.css`: `.card`, `.muted`, `.data-table`, `var(--border)`,
+`var(--danger)` …) before writing new rules. Don't style with `style` attributes
+or an injected `<style>` element: a site that sends a strict
+Content-Security-Policy for `/admin/` (`style-src 'self'`) refuses both.
+
+**A screen in several files.** Only declared files are published — nothing else
+in the plugin folder reaches the site. `"admin": { "files": ["tabs.js", "table.js"] }`
+publishes more files beside the module (subfolders allowed: `"lib/table.js"`), so
+a large screen can be split into sibling ES modules. Import them statically with
+a relative path — `import { tabs } from './tabs.js';` — and the build stamps
+that import (`./tabs.js?v=…`) exactly as it stamps the admin's own, so a deploy
+refreshes the siblings together with the module. A declared file that doesn't
+exist fails the build, and so does an entry that names a folder: list each file
+(`"lib/table.js"`, not `"lib"`). Like `admin.js`, none of these is ever loaded
+by the published site.
 
 Because an admin screen runs in the admin's origin, registry entries for such a
 plugin must declare `"runsAt": "admin"` (see the registry note above) — it is

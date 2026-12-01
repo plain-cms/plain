@@ -4,7 +4,7 @@
 // UI language rule: never "commit/push/branch" — always "save/publish/history".
 
 import { auth, inDemo, configureSite, repoDir, repoInfo, getFile, updateFile, listDir, commitsFor, runFor, dispatchWorkflow, updatePull, mergePull, cmpVersion } from './github.js';
-import { h, show, toast, timeAgo, watchBuild, ask } from './ui.js';
+import { h, show, toast, timeAgo, watchBuild, ask, askText, confirm } from './ui.js';
 import { editorScreen } from './editor.js';
 import { mediaScreen } from './media.js';
 import { aiSettings } from './ai.js';
@@ -424,7 +424,8 @@ const routes = {
  * depends on where the admin's files live, and never receives the GitHub token
  * directly. `dataScreen` uses it on the plugin's behalf.
  */
-async function pluginScreen(entry) {
+async function pluginScreen(entry, path) {
+  if (entry.css && !document.head.querySelector(`link[href="${entry.css}"]`)) document.head.append(h('link', { rel: 'stylesheet', href: entry.css }));
   const module = await import(entry.module);
   const screen = module.default?.screens?.[entry.id];
   if (typeof screen !== 'function') {
@@ -433,13 +434,17 @@ async function pluginScreen(entry) {
   return shell(entry.id, await screen({
     h,
     siteInfo,
+    toast, confirm, askText, // the admin's own message and dialogs — instead of alert(), confirm() and prompt()
+    path, // #/<id>/a/b → ['a', 'b']: the screen's own sub-route; it is opened afresh on every change
     dataScreen: (spec) => dataScreen(siteInfo, spec),
     apiFetch: (path, init) => apiFetch(siteInfo, path, init),
     options: (siteInfo?.pluginOptions || {})[entry.plugin] || {},
   }));
 }
 
+let routed = 0; // counts route() calls: what an earlier call was still loading is dropped, so a slow screen never lands on top of the one opened after it
 async function route() {
+  const turn = ++routed, latest = (el) => { if (turn === routed) show(el); };
   if (!auth.signedIn) return show(signinScreen());
   const [head, ...rest] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   const screen = routes[head || ''];
@@ -447,9 +452,9 @@ async function route() {
   if (!screen && !plugin) { location.hash = '#/'; return; }
   show(h('p', { class: 'loading' }, 'Loading…'));
   try {
-    show(plugin ? await pluginScreen(plugin) : await screen(...rest));
+    latest(plugin ? await pluginScreen(plugin, rest.filter(Boolean)) : await screen(...rest));
   } catch (error) {
-    show(shell('', h('div', { class: 'error-screen' },
+    latest(shell('', h('div', { class: 'error-screen' },
       h('h1', {}, 'Something went wrong'),
       h('p', {}, error.message),
       h('button', { onclick: route }, 'Try again'))));

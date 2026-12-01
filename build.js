@@ -14,7 +14,7 @@ import { renderMarkdown } from './lib/markdown.js';
 import { makeItem, sortItems, validateConfig, ContentError } from './lib/content.js';
 import { activeLanguages, splitLangSuffix, stringsFor, localizedCollections, localizedNav } from './lib/i18n.js';
 import { sitemapXml, rssXml, robotsTxt, redirectsFile, redirectHtml, apiFiles, searchIndex, llmsTxt } from './lib/outputs.js';
-import { loadPlugins, runHook, runRenderHook, clientAssets, adminScreens } from './lib/plugins.js';
+import { loadPlugins, runHook, runRenderHook, clientAssets, adminScreens, adminOptions } from './lib/plugins.js';
 
 /** Scan every collection folder on disk into validated, sorted items. Drafts are
     excluded. Translations (about.fr.md, §5.4) load beside their default items. */
@@ -132,7 +132,9 @@ export async function build({ root = process.cwd(), outDir, quiet = false } = {}
   // /<repo>/. Prefixes root-relative href/src (not protocol-relative "//").
   const basePath = (site.basePath || '').replace(/\/$/, '');
   const inject = (html) => {
-    html = html.replace('</head>', `${assets.head}</head>`).replace('</body>', `${assets.body}</body>`);
+    const end = html.lastIndexOf('</body>'); // the last one closes the page; an earlier "</body>" is text inside an inline script
+    if (end >= 0) html = html.slice(0, end) + assets.body + html.slice(end);
+    html = html.replace('</head>', `${assets.head}</head>`);
     return basePath ? html.replace(/\b(href|src)="\/(?!\/)/g, `$1="${basePath}/`) : html;
   };
   const data = loadData(root);
@@ -294,7 +296,7 @@ export async function build({ root = process.cwd(), outDir, quiet = false } = {}
   for (const feed of feeds) {
     files.set(path.join(feed.feedUrl.slice(1)), rssXml(site, feed.feedUrl, feed.listUrl, collections[feed.name]));
   }
-  for (const [file, json] of apiFiles(config, data, collections, translations, adminScreens(plugins))) files.set(file, json);
+  for (const [file, json] of apiFiles(config, data, collections, translations, adminScreens(plugins), adminOptions(plugins))) files.set(file, json);
   files.set('search-index.json', searchIndex(collections, translations));
   files.set('llms.txt', llmsTxt(config, collections));
 
@@ -358,7 +360,9 @@ function stampCacheBust(outDir) {
     ? s.replace(/\b(href|src)="([^"]+\.(?:css|js))"/g, `$1="$2?v=${v}"`).replace(/(["'])(\.?\/[^"']*marked\.esm\.js)(["'])/g, `$1$2?v=${v}$3`)
     // Static imports and the one dynamic import (the demo module, loaded on demand).
     : s.replace(/(\b(?:from|import)\s*\(?\s*["'])((?:\.\.?\/)[^"']+\.js)(["'])/g, `$1$2?v=${v}$3`);
-  for (const p of files) if (p.endsWith('.html') || (p.includes(`${path.sep}admin${path.sep}`) && p.endsWith('.js'))) fs.writeFileSync(p, bust(fs.readFileSync(p, 'utf8'), p));
+  // Modules that import their siblings by relative URL: the admin's own, and what plugins publish (§9: an admin screen split over "files").
+  const modules = (p) => p.endsWith('.js') && (p.includes(`${path.sep}admin${path.sep}`) || p.startsWith(path.join(outDir, 'plugins') + path.sep));
+  for (const p of files) if (p.endsWith('.html') || modules(p)) fs.writeFileSync(p, bust(fs.readFileSync(p, 'utf8'), p));
 
   // A plugin's admin module (§9) is the one script URL that reaches a browser
   // from JSON rather than from HTML: the admin imports it on demand, by the URL
@@ -369,7 +373,7 @@ function stampCacheBust(outDir) {
   if (fs.existsSync(siteApi)) {
     const site = JSON.parse(fs.readFileSync(siteApi, 'utf8'));
     if (site.adminScreens?.length) {
-      for (const screen of site.adminScreens) screen.module = `${screen.module}?v=${v}`;
+      for (const screen of site.adminScreens) for (const key of ['module', 'css']) if (screen[key]) screen[key] = `${screen[key]}?v=${v}`;
       fs.writeFileSync(siteApi, JSON.stringify(site, null, 2) + '\n');
     }
   }

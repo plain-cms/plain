@@ -8,4 +8,6 @@ tests/.tmp-jekyll/
 tests/.tmp-wordpress/
 tests/.tmp-base/
 tests/.tmp-fallback/
+tests/.tmp-admin-screen/
+tests/.tmp-body-inject/
 .claude/settings.local.json
