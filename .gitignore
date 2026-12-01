@@ -11,3 +11,4 @@ tests/.tmp-fallback/
 tests/.tmp-admin-screen/
 tests/.tmp-body-inject/
 .claude/settings.local.json
+tests/.tmp-outreach/
