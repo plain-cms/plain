@@ -475,6 +475,7 @@ Upgrades are pull requests built by **wholesale file replacement**, never a merg
 - `tools/update.js` — the updater. For each engine file: if the local hash matches the *installed* manifest it's replaced; if it differs the user modified it, so it's left and flagged for manual/AI merge. Runs `migrations/NNN-*.js` between the installed and target levels. Emits a PR-ready report.
 - `migrations/NNN-description.js` — idempotent plain-Node scripts for breaking changes (see `migrations/README.md`).
 - `.github/workflows/update.yml` — `workflow_dispatch` (from the admin's update banner) + weekly cron: fetch upstream, run the updater, test + build, open a PR.
+- `.github/workflows/release.yml` — this repo only (guarded by repository name, deliberately not in `engine.json`): when a version bump reaches `main` it tests, builds, then tags and publishes the GitHub release, titled from the newest `release: vX.Y.Z — …` commit subject. Notes are GitHub's generated PR list; edit the release to say more.
 
 ## Importers (§15) — `tools/migrate/`
 

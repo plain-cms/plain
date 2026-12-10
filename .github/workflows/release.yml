@@ -1,0 +1,63 @@
+# Publish a GitHub release when the engine version on main changes.
+#
+# Only the plain source repo releases the engine. This file is deliberately not
+# in engine.json, so updates never deliver it to a site, and the `if` below
+# makes it do nothing in a site that was created from a copy of this repo.
+#
+# The title is the subject of the newest "release: vX.Y.Z — …" commit; the notes
+# are GitHub's list of merged pull requests. Edit either on the release itself.
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [engine.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    if: github.repository == 'plain-cms/plain' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the title comes from the commit history
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 20
+          cache: npm
+
+      # engine.json also changes without a new version (a regenerated hash).
+      - name: Check for a new version
+        id: version
+        run: |
+          VERSION="v$(node -p "require('./engine.json').version")"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/$VERSION" > /dev/null; then
+            echo "$VERSION is already released — nothing to do."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify
+        if: steps.version.outputs.new == 'true'
+        run: |
+          npm ci
+          npm test
+          node build.js
+
+      - name: Publish the release
+        if: steps.version.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          TITLE=$(git log --format=%s | sed -n "s/^release: \($VERSION .*\)/\1/p" | head -n 1)
+          gh release create "$VERSION" --target "$GITHUB_SHA" --title "${TITLE:-$VERSION}" --generate-notes
