@@ -24,6 +24,7 @@ function mount() {
       <form class="pf-form">
         <textarea class="pf-message" rows="4" required placeholder="What's on your mind?"></textarea>
         <input class="pf-email" type="email" autocomplete="email" placeholder="Email (optional)">
+        <input class="pf-website" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
         <button class="pf-send" type="submit">Send</button>
       </form>
     </div>`;
@@ -42,7 +43,11 @@ function mount() {
 
   const toggle = root.querySelector('.pf-toggle');
   const panel = root.querySelector('.pf-panel');
+  // Spam guard: the backend drops messages sent faster than a person could type one,
+  // or with the hidden honeypot field filled (see plain-cms/backend POST /feedback).
+  let openedAt = Date.now();
   const open = (yes) => {
+    if (yes && panel.hidden) openedAt = Date.now();
     panel.hidden = !yes;
     toggle.setAttribute('aria-expanded', String(yes));
     if (yes) root.querySelector('.pf-message')?.focus();
@@ -64,7 +69,13 @@ function mount() {
       const res = await fetch(`${api}/feedback`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message, email: form.querySelector('.pf-email').value.trim() || null, page: location.pathname }),
+        body: JSON.stringify({
+          message,
+          email: form.querySelector('.pf-email').value.trim() || null,
+          page: location.pathname,
+          website: form.querySelector('.pf-website').value,
+          elapsedMs: Date.now() - openedAt,
+        }),
       });
       if (!res.ok) throw new Error();
       panel.innerHTML = `<div class="pf-head"><strong>${esc(title)}</strong><button class="pf-close" type="button" aria-label="Close">×</button></div><p class="pf-thanks">Thanks — we got your message. 🙏</p>`;

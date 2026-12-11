@@ -34,6 +34,15 @@
 .pf-toggle:hover { background: #111827; }
 .pf-toggle:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 
+/* honeypot: off-screen, never seen or tabbed to by people */
+.pf-website {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
 .pf-panel {
   position: absolute;
   right: 0;
